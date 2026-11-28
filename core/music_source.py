@@ -286,7 +286,7 @@ def _unique_path(path: Path) -> Path:
 
 
 def _resolve_ffmpeg() -> str:
-    """内置 ffmpeg 优先，其次配置路径，最后系统 PATH。"""
+    """使用程序内置的 runtime/ffmpeg，不依赖任何用户配置。"""
     from core.ffmpeg_bin import resolve_ffmpeg
 
     try:

@@ -631,30 +631,6 @@ class SettingsDialog(QDialog):
         self.bg_edit.editingFinished.connect(self._refresh_bg_info)
         # 背景透明度统一固定为 20%，不再提供用户自定义选项。
 
-        # ---------- 桌面宠物 ----------
-        self.pet_switch = QCheckBox("在桌面显示宠物挂件")
-        self.pet_switch.setToolTip(
-            "开启后桌面上会出现一只 Q 版猫/狗：饿了会气泡提醒，需要你投喂；\n"
-            "听歌时长可以赚猫粮和水（每天最多 3 小时的口粮）。\n"
-            "左键点它=摸摸头（睡着时点=把它叫醒，会生气哦），拖动可挪位置，右键投喂。"
-        )
-        appearance_form.addRow(self._label("桌面宠物"), self.pet_switch)
-
-        self.pet_breed_combo = QComboBox()
-        from core.pet import BREEDS
-
-        for breed_id, info in BREEDS.items():
-            self.pet_breed_combo.addItem(info["label"], breed_id)
-        self.pet_breed_combo.setToolTip("选择桌面宠物的品种外观；动作表情全品种一致")
-        appearance_form.addRow(self._label("宠物品种"), self.pet_breed_combo)
-        self.pet_switch.toggled.connect(self._on_pet_enabled_toggled)
-        self.pet_hint = QLabel(
-            "单击摸头；睡梦中单击会把它硬叫醒（后果自负）；右键投喂/加水。"
-        )
-        self.pet_hint.setObjectName("settingsHint")
-        self.pet_hint.setWordWrap(True)
-        appearance_form.addRow(QLabel(""), self.pet_hint)
-
         content_layout.addWidget(appearance_card)
 
         # ---------- storage ----------
@@ -718,26 +694,6 @@ class SettingsDialog(QDialog):
 
         # ---------- download ----------
         download_card, download_form = self._card("下载与转码")
-        ffmpeg_row = transparent_panel(QWidget())
-        ffmpeg_layout = QHBoxLayout(ffmpeg_row)
-        ffmpeg_layout.setContentsMargins(0, 0, 0, 0)
-        ffmpeg_layout.setSpacing(8)
-        self.ffmpeg_edit = QLineEdit()
-        self.ffmpeg_edit.setPlaceholderText("留空则用内置 ffmpeg，或填写完整路径")
-        ffmpeg_browse = QPushButton("浏览…")
-        ffmpeg_browse.clicked.connect(self._browse_ffmpeg)
-        ffmpeg_layout.addWidget(self.ffmpeg_edit, stretch=1)
-        ffmpeg_layout.addWidget(ffmpeg_browse)
-        download_form.addRow(self._label("FFmpeg"), ffmpeg_row)
-        ffmpeg_hint = QLabel(
-            "程序已内置 LGPL 版 ffmpeg，无需安装即可转码；此处仅在想改用"
-            "自定义 ffmpeg 时才需要填写。"
-        )
-        ffmpeg_hint.setObjectName("settingsHint")
-        ffmpeg_hint.setWordWrap(True)
-        ffmpeg_hint.setMaximumWidth(380)
-        download_form.addRow(QLabel(""), ffmpeg_hint)
-
         self.request_spin = QSpinBox()
         self.request_spin.setRange(5, 600)
         self.request_spin.setSuffix(" 秒")
@@ -826,7 +782,6 @@ class SettingsDialog(QDialog):
         self.bg_edit.setText(str(config.get("background_image", "") or ""))
         self.cache_edit.setText(str(get_cache_dir()))
         self.db_edit.setText(str(current_db_file()))
-        self.ffmpeg_edit.setText(str(config.get("ffmpeg_path", "ffmpeg")))
         self.request_spin.setValue(int(config.get("request_timeout_seconds", 45)))
         self.download_spin.setValue(int(config.get("download_timeout_seconds", 120)))
         self.download_retry_spin.setValue(int(config.get("douyin_download_retries", 3)))
@@ -836,18 +791,9 @@ class SettingsDialog(QDialog):
         self.quality_combo.setCurrentIndex(max(0, index))
         self.search_timeout_spin.setValue(int(config.get("search_timeout_seconds", 15)))
         self.search_limit_spin.setValue(int(config.get("search_limit_per_source", 30)))
-        self.pet_switch.setChecked(bool(config.get("pet_enabled", False)))
-        breed = str(config.get("pet_breed", "") or "")
-        index = self.pet_breed_combo.findData(breed)
-        self.pet_breed_combo.setCurrentIndex(max(0, index))
-        self._on_pet_enabled_toggled(self.pet_switch.isChecked())
         self._refresh_bg_info()
         self._refresh_cache_info()
         self._refresh_db_info()
-
-    def _on_pet_enabled_toggled(self, checked: bool) -> None:
-        """宠物开关联动：关闭时置灰品种选择，避免改了也不生效的错觉。"""
-        self.pet_breed_combo.setEnabled(checked)
 
     def _refresh_bg_info(self) -> None:
         from ui.background import is_video
@@ -943,13 +889,6 @@ class SettingsDialog(QDialog):
         self.db_edit.setText(str(DB_FILE))
         self._refresh_db_info()
 
-    def _browse_ffmpeg(self) -> None:
-        selected, _ = QFileDialog.getOpenFileName(
-            self, "选择 FFmpeg 可执行文件", "", "可执行文件 (*.exe);;所有文件 (*)"
-        )
-        if selected:
-            self.ffmpeg_edit.setText(selected)
-
     def accept(self) -> None:  # noqa: N802 - Qt naming convention
         raw_cache = self.cache_edit.text().strip()
         if not raw_cache:
@@ -963,14 +902,6 @@ class SettingsDialog(QDialog):
             cache_path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             warning(self, "无法创建目录", f"缓存目录无法创建：{exc}")
-            return
-
-        ffmpeg = self.ffmpeg_edit.text().strip()
-        if not ffmpeg:
-            warning(self, "FFmpeg 路径为空", "请填写 ffmpeg 或选择可执行文件")
-            return
-        if ("/" in ffmpeg or "\\" in ffmpeg) and not Path(ffmpeg).expanduser().is_file():
-            warning(self, "FFmpeg 不存在", f"找不到文件：{ffmpeg}")
             return
 
         raw_db = self.db_edit.text().strip()
@@ -1011,7 +942,6 @@ class SettingsDialog(QDialog):
                 "background_image": self.bg_edit.text().strip(),
                 "cache_dir": str(cache_path),
                 "db_file": str(current_db_file()),
-                "ffmpeg_path": ffmpeg,
                 "request_timeout_seconds": self.request_spin.value(),
                 "download_timeout_seconds": self.download_spin.value(),
                 "douyin_download_retries": self.download_retry_spin.value(),
@@ -1019,12 +949,6 @@ class SettingsDialog(QDialog):
                 "douyin_quality": self.quality_combo.currentText(),
                 "search_timeout_seconds": self.search_timeout_spin.value(),
                 "search_limit_per_source": self.search_limit_spin.value(),
-                "pet_enabled": self.pet_switch.isChecked(),
-                "pet_breed": (
-                    self.pet_breed_combo.currentData()
-                    or self.pet_breed_combo.itemData(0)
-                    or "orange"
-                ),
             }
         )
         save_config(updates)

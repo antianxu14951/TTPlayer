@@ -56,7 +56,6 @@ CONFIG_FILE = DATA_DIR / "config.json"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "cache_dir": str(CACHE_DIR),
-    "ffmpeg_path": shutil.which("ffmpeg") or "ffmpeg",
     "request_timeout_seconds": 45,
     "download_timeout_seconds": 120,
     "douyin_download_retries": 3,

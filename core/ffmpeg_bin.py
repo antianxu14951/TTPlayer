@@ -1,26 +1,20 @@
-"""Locate the FFmpeg executable, preferring the copy shipped with the app.
+"""Locate the FFmpeg executable shipped inside the application.
 
 The binary lives in ``runtime/ffmpeg.exe`` next to the program (both a source
-checkout and an onedir PyInstaller build use this layout). Users who have never
-installed FFmpeg therefore work out of the box. The resolution order is:
-
-1. the bundled ``runtime/ffmpeg`` (so behaviour is identical everywhere);
-2. an explicit path from settings (``ffmpeg_path``);
-3. ``ffmpeg`` on the system PATH.
+checkout and an onedir PyInstaller build use this layout). It is the only
+supported source: there is no user override and no system PATH fallback, so
+behaviour is identical on every machine.
 
 Every consumer should call :func:`resolve_ffmpeg` instead of reaching for
-``shutil.which`` directly, so the bundled copy is always considered first.
+``shutil.which`` directly.
 """
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
-
-from config.settings import load_config
 
 _EXE_NAME = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
 
@@ -75,23 +69,15 @@ def bundled_ffmpeg() -> Path | None:
 
 
 def resolve_ffmpeg() -> str:
-    """Return a usable FFmpeg executable path.
+    """Return the bundled FFmpeg path; raise if the package is incomplete.
 
-    Bundled first, then the configured path, then the system PATH. Raises
-    ``FileNotFoundError`` with a clear message if none can be found.
+    Only the copy shipped in ``runtime/`` is accepted — no settings override and
+    no system PATH fallback. This keeps transcoding behaviour identical on
+    every machine.
     """
     bundled = bundled_ffmpeg()
     if bundled is not None:
         return str(bundled)
-
-    configured = str(load_config().get("ffmpeg_path", "ffmpeg") or "ffmpeg").strip()
-    candidate = Path(configured).expanduser()
-    if configured and candidate.is_file():
-        return str(candidate)
-    found = shutil.which(configured) or shutil.which("ffmpeg")
-    if found:
-        return found
     raise FileNotFoundError(
-        "未找到 ffmpeg。项目内置的 runtime/ffmpeg 缺失，系统 PATH 中也未安装，"
-        "请在设置中指定 ffmpeg 路径。"
+        "未找到内置的 runtime/ffmpeg，安装包不完整。请重新安装完整安装包。"
     )

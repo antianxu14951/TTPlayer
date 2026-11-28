@@ -427,8 +427,8 @@ def download_video(
     return destination
 
 
-def _resolve_ffmpeg(configured: str) -> str:
-    """内置 ffmpeg 优先，其次配置路径，最后系统 PATH。"""
+def _resolve_ffmpeg() -> str:
+    """使用程序内置的 runtime/ffmpeg，不依赖任何用户配置。"""
     from core.ffmpeg_bin import resolve_ffmpeg
 
     try:
@@ -441,8 +441,7 @@ def convert_mp4_to_mp3(source: Path, destination: Path) -> Path:
     """Stage 5/2: extract audio with FFmpeg; fall back to a generic mp3 encoder."""
     from core.ffmpeg_bin import no_console_kwargs
 
-    config = load_config()
-    ffmpeg = _resolve_ffmpeg(str(config.get("ffmpeg_path", "ffmpeg")))
+    ffmpeg = _resolve_ffmpeg()
     destination.parent.mkdir(parents=True, exist_ok=True)
     base = [
         ffmpeg, "-hide_banner", "-loglevel", "error", "-y",

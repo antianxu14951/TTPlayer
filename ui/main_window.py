@@ -699,24 +699,12 @@ class MainWindow(QMainWindow):
     # ---------- Desktop pet ----------
 
     def _setup_pet(self) -> None:
-        """按设置创建/销毁桌面宠物挂件；重复调用安全（以最新设置为准）。"""
-        config = load_config()
-        breed = str(config.get("pet_breed", "") or "orange")
-        if not bool(config.get("pet_enabled", False)):
-            self._teardown_pet()
-            return
-        if self._pet_widget is not None:
-            if self._pet_widget.breed == breed:
-                return  # 已在运行且品种未变
-            self._teardown_pet()
-        brain = PetBrain()
-        saved = self._load_pet_state()
-        brain.apply_saved(saved)
-        widget = PetWidget(brain)
-        widget.breed = breed
-        widget.bind_persistence(self._save_pet_state)
-        widget.start()
-        self._pet_widget = widget
+        """桌面宠物挂件当前版本不开放：始终确保没有挂件在运行。
+
+        宠物相关代码保留在仓库中以便后续版本恢复，但本版本不提供该功能，
+        即使旧配置里残留 pet_enabled=True 也不会启动挂件。
+        """
+        self._teardown_pet()
 
     def _teardown_pet(self) -> None:
         widget = self._pet_widget

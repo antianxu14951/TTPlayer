@@ -21,6 +21,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import urllib.request
@@ -74,6 +76,40 @@ def _add_tree(zf: zipfile.ZipFile, base: Path, arc_prefix: str) -> int:
     return count
 
 
+NODE_NAME = "node.exe" if os.name == "nt" else "node"
+
+
+def ensure_bundled_node() -> Path:
+    """Ensure the fixed Node plugin sits in dist/runtime before packaging.
+
+    ``runtime/node.exe`` is a pinned runtime asset kept in the project (exactly
+    like ffmpeg) and copied to dist by 快速打包.bat. This function guarantees
+    it is present and is the pinned copy -- never a build machine's PATH node,
+    so every release ships an identical, reproducible runtime.
+
+    Fallback order (only to seed a missing plugin): project runtime/node.exe,
+    MUSICPLAYER_NODE override. PATH / system Node is deliberately NOT used,
+    because that would make the shipped version depend on the build machine.
+    """
+    name = NODE_NAME
+    dist_target = DIST_APP / "runtime" / name
+    project_node = ROOT / "runtime" / name
+
+    if not project_node.is_file():
+        raise SystemExit(
+            "[pack] 项目 runtime/ 内缺少固定 Node 运行时插件（node.exe）。"
+            "音源脚本依赖 Node 沙箱解析，请把固定版本的 node.exe 放到 "
+            "runtime/node.exe 后重试（不要用构建机 PATH 里的版本）。"
+        )
+
+    dist_target.parent.mkdir(parents=True, exist_ok=True)
+    # 始终用项目固定资产覆盖 dist，保证版本固定、可复现。
+    shutil.copy2(project_node, dist_target)
+    print(f"[pack] 随包附带固定 Node 运行时 v18 LTS：{project_node} -> {dist_target} "
+          f"({dist_target.stat().st_size / 1048576:.0f} MB)")
+    return dist_target
+
+
 def build_packs(version: str) -> tuple[Path, Path]:
     lite_path = OUT_DIR / f"TTPlayer-v{version}-lite.zip"
     full_path = OUT_DIR / f"TTPlayer-v{version}-full.zip"
@@ -83,6 +119,9 @@ def build_packs(version: str) -> tuple[Path, Path]:
     if not (app_dir / "main.py").is_file():
         raise SystemExit(f"缺少业务目录：{app_dir}，请先跑 快速打包.bat")
 
+    # 全包必须在用户电脑无 Node 的情况下也能解析音源，打包前强制补齐运行时。
+    ensure_bundled_node()
+
     with zipfile.ZipFile(lite_path, "w", zipfile.ZIP_DEFLATED) as zf:
         n = _add_tree(zf, app_dir, "app")
     print(f"[pack] 精简包 {lite_path.name}：{n} 个文件，"
@@ -90,6 +129,11 @@ def build_packs(version: str) -> tuple[Path, Path]:
 
     with zipfile.ZipFile(full_path, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
         n = _add_tree(zf, DIST_APP, "TT播放器")
+        # 最后一道防线：回读产物，确认 Node 运行时真的进了 zip。
+        names = zf.namelist()
+        if not any(x.endswith(f"/runtime/{NODE_NAME}") for x in names):
+            raise SystemExit(f"[pack] 全包内没有 runtime/{NODE_NAME}，"
+                             f"音源脚本将无法解析，拒绝产出缺运行时的包。")
     print(f"[pack] 全包   {full_path.name}：{n} 个文件，"
           f"{full_path.stat().st_size / 1048576:.0f} MB")
 

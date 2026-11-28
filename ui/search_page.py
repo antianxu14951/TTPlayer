@@ -62,7 +62,7 @@ from PySide6.QtWidgets import (
 )
 
 from config.settings import load_config
-from core.lx_proc import LxRuntimeError, LxScriptError, quality_name
+from core.lx_proc import LxRuntimeError, LxScriptError, find_node, quality_name
 from core.lx_source import (
     SEARCHABLE_PLATFORMS,
     LxStoreError,
@@ -871,10 +871,42 @@ class SearchPage(QWidget):
             supported.update(source.searchable_platforms())
         self._platforms = [key for key in SEARCHABLE_PLATFORMS if key in supported]
         if not self._platforms and not self._hits:
-            self._show_empty(
+            title, hint = self._diagnose_no_source()
+            self._show_empty(title, hint)
+
+    @staticmethod
+    def _diagnose_no_source() -> tuple[str, str]:
+        """Tell the user *why* there is no source, instead of a generic hint.
+
+        The most common cause on a freshly installed machine is a missing Node
+        runtime: scripts are probed in a Node sandbox at startup, so without it
+        every script silently fails and the database stays empty even though
+        the ``sources/`` folder is full of valid scripts.
+        """
+        try:
+            from core.lx_bootstrap import sources_folders, _script_files
+
+            scripts = _script_files(sources_folders())
+        except Exception:  # noqa: BLE001 - diagnostics must never break the page
+            scripts = []
+        if find_node() is None:
+            return (
+                "缺少 Node.js 运行时",
+                "已找到音源脚本，但无法加载：程序内置运行时缺失。请重新安装完整安装包，"
+                "或安装 Node.js 后重启程序。",
+            )
+        if not scripts:
+            return (
                 "还没有可用音源",
                 "把音源脚本（.js）放进程序目录下的 sources 文件夹，下次启动时会自动加载。",
             )
+        # Scripts exist and Node is present, yet nothing was usable: probe failures
+        # (network/expired scripts) are the likely cause.
+        return (
+            "音源脚本加载失败",
+            f"已找到 {len(scripts)} 个音源脚本，但都不支持搜索。可能是脚本已失效或需要联网，"
+            "请检查网络后重启程序。",
+        )
 
     # ------------------------------------------------------------ lifecycle
 
