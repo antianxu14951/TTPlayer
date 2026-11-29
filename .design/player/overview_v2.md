@@ -27,9 +27,17 @@
 
 - 5 组自动化测试全通过：schema 增量升级、代理 m3u8 重写与 SSRF、视频多源并发与超时隔离、动漫规则解析、三模式切换与音乐零回归。
 - 编译、冒烟、offscreen 截图均正常：`mode-music.png` / `mode-video.png` / `mode-anime.png`。
-- 打包自检 `--check` 返回 `local: 2.0.0`；主程序 `--launch` 持续运行。
+- 打包自检 `--check` 返回 `local: 2.1.0`；主程序 `--launch` 持续运行。
 - 全包含 QtWebEngine、lxml、Node 运行时；精简包含全部新增业务模块与 hls.js。
-- Release：https://github.com/antianxu14951/TTPlayer/releases/tag/v2.0.0
+- Release：https://github.com/antianxu14951/TTPlayer/releases/tag/v2.1.0
+
+## v2.1.0 热修（2026-11-29）
+
+- 症状：播放音乐时程序异常退出，退出码 `0xC0000005`，日志出现 `Could not convert argument QJsonValue(null) to target type PySide::PyObjectWrapper`。
+- 根因：WebChannel 桥 `PlayerBridge.onEvent` 声明为 `@Slot(str, object)`；JS 层把 `null`（以及未就绪时长的 `NaN`）序列化进 QWebChannel，PySide6 无法把 `QJsonValue(null)` 转成 `PyObjectWrapper`，触发段错误。
+- 修复：`assets/js/player.js` 的 `emit()` 统一把 `null` / `undefined` / 非有限数归一化为空字符串；Python 槽参数由 `object` 收窄为 `str`，切断 `PyObjectWrapper` 转换路径。
+- 验证：最小复现脚本修复前 `exit=139`、修复后 `exit=0`；新增 `tests/test_webchannel_null.py`；三模式冒烟、5 组测试、全量编译均通过。
+- 发版：按重大 bug 修复规则升次版本 `2.0.0 → 2.1.0`，已打包并发布 Release。
 
 ## 已知边界
 
