@@ -33,16 +33,21 @@ from PySide6.QtWidgets import (
 
 from config.settings import (
     COVER_DIR,
+    add_search_history,
     current_db_file,
     get_db,
+    load_anime_rules,
     load_config,
     load_playback_state,
+    load_video_sources,
     save_config,
+    save_media_progress,
     switch_database_file,
 )
 from core.douyin import DouyinImportResult
 from core.library import Library
 from core.metadata import build_track_from_file
+from core.media.models import Episode, MediaItem, MediaKind, MediaProgress, ProgressStatus
 from core.models import Track
 from core.player import MODE_LABELS, PlaybackMode, PlayerController
 from ui.background import SUPPORTED_FORMATS, BackgroundLayer
@@ -72,7 +77,11 @@ from ui.icons import (
     volume_pixmap,
 )
 from ui.marquee import MarqueeLabel
+from ui.mode_switch import ModeSwitch
+from ui.player_bar import AnimeFunctionSlot, VideoFunctionSlot
 from ui.queue_popup import QueuePopup
+from ui.views.video_view import VideoView
+from ui.views.anime_view import AnimeView
 from ui.texts import ask_confirm, ask_danger, show_info, warning
 from ui.search_page import SearchPage, magnifier_pixmap
 from version import version_string
@@ -207,6 +216,14 @@ class MainWindow(QMainWindow):
         # Qt.Popup closes itself when the user presses anywhere outside it,
         # including the key that opened it; this marks when that happened.
         self._queue_popup_closed_at = 0.0
+        # v2.0 三模式：音乐界面原样保留，视频/动漫为独立视图。
+        self._active_mode = "music"
+        self._video_service = None
+        self._anime_service = None
+        self._video_sources: list[dict[str, Any]] = []
+        self._anime_rules: list[dict[str, Any]] = []
+        self._media_items: dict[str, MediaItem] = {}
+        self._current_media: MediaItem | None = None
 
         self.setWindowTitle(f"{BRAND_NAME} {version_string()}")
         self.setWindowIcon(app_icon())
@@ -640,6 +657,27 @@ class MainWindow(QMainWindow):
 
         root.addWidget(right)
 
+        # ---------- v2.0 三模式：模式切换器 + 视频/动漫视图 ----------
+        # 音乐界面（interface）保持原样；视频/动漫是独立的整屏视图。
+        # 三者放在同一个 QStackedWidget 里，切换时整屏替换布局和侧栏。
+        self.music_interface = interface
+        self.mode_stack = QStackedWidget()
+        self.mode_stack.setObjectName("modeStack")
+        self.mode_stack.addWidget(self.music_interface)
+        self.video_view = VideoView(self)
+        self.anime_view = AnimeView(self)
+        self.mode_stack.addWidget(self.video_view)
+        self.mode_stack.addWidget(self.anime_view)
+        self._window_stack.removeWidget(interface_widget)
+        self._window_stack.insertWidget(0, self.mode_stack)
+        self._window_stack.setCurrentWidget(self.mode_stack)
+
+        # 模式切换器挂在音乐顶栏；视频/动漫视图有自己的顶栏入口。
+        self.mode_switch = ModeSwitch(topbar)
+        top_layout.insertWidget(0, self.mode_switch)
+        top_layout.insertSpacing(1, 6)
+        self.anime_view.rule_button.hide()  # 规则管理由设置对话框提供
+
     def _wire_signals(self) -> None:
         self.new_playlist_button.clicked.connect(self._create_playlist)
         self.playlist_list.itemClicked.connect(self._on_playlist_clicked)
@@ -678,6 +716,188 @@ class MainWindow(QMainWindow):
         self.player.modeChanged.connect(self._on_mode_changed)
         self.player.queueChanged.connect(self._on_queue_changed)
         self.player.errorOccurred.connect(self._on_player_error)
+
+        # v2.0 三模式信号
+        self.mode_switch.modeChanged.connect(self._switch_mode)
+        self.video_view.mode_switch.modeChanged.connect(self._switch_mode)
+        self.anime_view.mode_switch.modeChanged.connect(self._switch_mode)
+        self.video_view.searchRequested.connect(self._video_search)
+        self.video_view.sourceRequested.connect(self._video_select)
+        self.video_view.episodeRequested.connect(self._video_play_episode)
+        self.anime_view.searchRequested.connect(self._anime_search)
+        self.anime_view.animeRequested.connect(self._anime_select)
+        self.anime_view.episodeRequested.connect(self._anime_play_episode)
+
+    # ---------- v2.0 三模式 ----------
+
+    def _switch_mode(self, mode: str) -> None:
+        """整屏切换布局：音乐 / 视频 / 动漫。"""
+        if mode == self._active_mode:
+            return
+        self._active_mode = mode
+        # 同步三个切换器的选中态，避免切换后旧视图显示错误模式。
+        for switch in (self.mode_switch, self.video_view.mode_switch, self.anime_view.mode_switch):
+            switch.set_mode(mode)
+        indexes = {"music": 0, "video": 1, "anime": 2}
+        self.mode_stack.setCurrentIndex(indexes.get(mode, 0))
+        if mode == "music":
+            # 音乐播放器保持自己的状态；切回时不需要额外恢复。
+            pass
+        else:
+            if self.player.is_playing:
+                self.player.pause()
+            if mode == "video":
+                self._ensure_video_service()
+            else:
+                self._ensure_anime_service()
+
+    def _ensure_video_service(self) -> None:
+        if self._video_service is not None:
+            return
+        from core.video.service import VideoService
+
+        self._video_service = VideoService(self)
+        self._video_service.source_results.connect(self._on_video_results)
+        self._video_service.source_failed.connect(self._on_video_failed)
+        self._video_sources = [dict(s) for s in load_video_sources()]
+
+    def _ensure_anime_service(self) -> None:
+        if self._anime_service is not None:
+            return
+        from core.anime.service import AnimeService
+
+        self._anime_service = AnimeService(self)
+        self._anime_service.rule_results.connect(self._on_anime_results)
+        self._anime_service.rule_failed.connect(self._on_anime_failed)
+        self._anime_service.chapters_ready.connect(self._on_anime_chapters)
+        self._anime_rules = [dict(r) for r in load_anime_rules()]
+
+    def _video_search(self, keyword: str) -> None:
+        if not self._video_sources:
+            self.video_view.show_results([])
+            return
+        self._ensure_video_service()
+        config = load_config()
+        assert self._video_service is not None
+        self._video_service.search(
+            keyword, self._video_sources,
+            max_pages=int(config.get("video_search_max_pages", 5)),
+            timeout_ms=int(config.get("video_source_timeout_ms", 10000)),
+            filter_adult=bool(config.get("video_filter_adult", True)),
+        )
+
+    def _on_video_results(self, source_key: str, items: list[MediaItem]) -> None:
+        for media in items:
+            self._media_items[media.id] = media
+        self.video_view.show_results(list(self._media_items.values()))
+
+    def _on_video_failed(self, source_key: str, message: str) -> None:
+        pass  # 健康度已在服务内记录；源失败不打断其他源
+
+    def _video_select(self, media: MediaItem) -> None:
+        if self._video_service is None:
+            return
+        source = next((s for s in self._video_sources if s.get("id") == media.source), None)
+        if source is None:
+            return
+        detail = self._video_service.detail(source, media)
+        if detail is None:
+            self.video_view.show_episodes(media, [])
+            return
+        item, episodes = detail
+        self._current_media = item
+        self.video_view.show_episodes(item, episodes)
+        self.video_view.track_title.setText(item.title)
+        self.video_view.track_subtitle.setText(item.source)
+        if episodes:
+            self._video_play_episode(episodes[0])
+
+    def _video_play_episode(self, episode: Episode) -> None:
+        proxy_base = self._proxy_base()
+        url = (proxy_base + episode.url) if proxy_base else episode.url
+        self.video_view.play(url, episode.headers)
+
+    def _anime_search(self, keyword: str) -> None:
+        if not self._anime_rules:
+            self.anime_view.show_results([])
+            return
+        self._ensure_anime_service()
+        assert self._anime_service is not None
+        self._anime_service.search(keyword, self._anime_rules)
+        try:
+            add_search_history("anime", keyword)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_anime_results(self, rule_name: str, items: list[MediaItem]) -> None:
+        for media in items:
+            self._media_items[media.id] = media
+        self.anime_view.show_results([m for m in self._media_items.values() if m.kind == MediaKind.ANIME])
+
+    def _on_anime_failed(self, rule_name: str, message: str) -> None:
+        pass
+
+    def _anime_select(self, media: MediaItem) -> None:
+        self._current_media = media
+        if self._anime_service is not None:
+            self._anime_service.load_chapters(self._anime_rules, media)
+
+    def _on_anime_chapters(self, media_id: str, episodes: list[Episode]) -> None:
+        media = self._media_items.get(media_id)
+        if media is None:
+            return
+        self.anime_view.show_anime(media, episodes)
+        self.anime_view.track_title.setText(media.title)
+        self.anime_view.track_subtitle.setText(media.source)
+
+    def _anime_play_episode(self, episode: Episode) -> None:
+        from core.anime.resolver import build_player_headers, resolve
+
+        result = resolve(
+            episode.url,
+            referer=episode.headers.get("Referer", ""),
+            webview_fallback=self._resolve_with_webview,
+        )
+        if not result.get("url"):
+            return
+        headers = build_player_headers(result["url"], result["headers"].get("Referer", ""))
+        self.anime_view.play(result["url"], headers)
+        self._save_media_progress(result["url"], episode)
+
+    def _resolve_with_webview(self, url: str) -> list[str]:
+        from ui.player.resolver_page import ResolverPage
+
+        page = ResolverPage(self)
+        try:
+            return page.resolve(url)
+        finally:
+            page.stop()
+
+    def _proxy_base(self) -> str:
+        if not bool(load_config().get("proxy_enabled", True)):
+            return ""
+        proxy = getattr(self, "_local_proxy", None)
+        if proxy is None:
+            from core.net.proxy import LocalProxy
+
+            proxy = LocalProxy()
+            proxy.start()
+            self._local_proxy = proxy
+        return proxy.base_url
+
+    def _save_media_progress(self, url: str, episode: Episode) -> None:
+        if self._current_media is None:
+            return
+        try:
+            save_media_progress(MediaProgress(
+                kind=self._current_media.kind,
+                media_id=self._current_media.id,
+                episode_id=episode.id,
+                status=ProgressStatus.WATCHING,
+                updated_at=time.time(),
+            ))
+        except Exception:  # noqa: BLE001
+            pass
 
     def _restore_state(self) -> None:
         state = load_playback_state()
@@ -1611,4 +1831,18 @@ class MainWindow(QMainWindow):
         # keeps a handle on it, which blocks deletes and temp cleanup.
         self.player.release_source()
         self.library.close()
+        # v2.0 服务与本地代理
+        for name in ("_video_service", "_anime_service"):
+            service = getattr(self, name, None)
+            if service is not None:
+                try:
+                    service.close()
+                except Exception:  # noqa: BLE001
+                    pass
+        proxy = getattr(self, "_local_proxy", None)
+        if proxy is not None:
+            try:
+                proxy.stop()
+            except Exception:  # noqa: BLE001
+                pass
         super().closeEvent(event)

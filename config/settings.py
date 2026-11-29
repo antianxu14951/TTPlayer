@@ -69,6 +69,17 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "playback_mode": "list_loop",
     "theme": "daylight",
     "background_image": "",
+    # v2.0 三模式升级：模式和播放器配置。
+    "active_mode": "music",
+    "video_search_max_pages": 5,
+    "video_source_timeout_ms": 10000,
+    "video_filter_adult": True,
+    "anime_rule_auto_update": False,
+    "player_speed": 1.0,
+    "player_autoplay": True,
+    "player_danmaku": False,
+    "player_ad_filter": False,
+    "proxy_enabled": True,
 }
 
 _db: Any = None
@@ -289,3 +300,76 @@ def load_sources() -> list[Any]:  # type: ignore[no-untyped-def]
 def save_sources(sources: list[Any]) -> None:  # type: ignore[no-untyped-def]
     """Atomically persist the full aggregated-search source list."""
     get_db().replace_sources(sources)
+
+
+# ---------- v2.0 三模式数据访问 ----------
+
+def load_video_sources() -> list[dict[str, Any]]:
+    try:
+        return get_db().load_video_sources()
+    except (OSError, ValueError):
+        return []
+
+
+def save_video_source(source: dict[str, Any]) -> None:
+    get_db().save_video_source(source)
+
+
+def delete_video_source(source_id: str) -> None:
+    get_db().delete_video_source(source_id)
+
+
+def load_anime_rules() -> list[dict[str, Any]]:
+    try:
+        return get_db().load_anime_rules()
+    except (OSError, ValueError):
+        return []
+
+
+def save_anime_rule(rule: dict[str, Any]) -> None:
+    get_db().save_anime_rule(rule)
+
+
+def delete_anime_rule(rule_id: str) -> None:
+    get_db().delete_anime_rule(rule_id)
+
+
+def save_media_progress(progress: Any) -> None:
+    get_db().save_media_progress(progress)
+
+
+def load_media_progress(kind: str, media_id: str, episode_id: str) -> dict[str, Any] | None:
+    return get_db().load_media_progress(kind, media_id, episode_id)
+
+
+def list_media_progress(kind: str | None = None) -> list[dict[str, Any]]:
+    return get_db().list_media_progress(kind)
+
+
+def save_favorite(kind: str, media_id: str, title: str, cover: str,
+                  payload: dict[str, Any] | None = None) -> None:
+    get_db().save_favorite(kind, media_id, title, cover, payload)
+
+
+def delete_favorite(kind: str, media_id: str) -> None:
+    get_db().delete_favorite(kind, media_id)
+
+
+def is_favorite(kind: str, media_id: str) -> bool:
+    return get_db().is_favorite(kind, media_id)
+
+
+def list_favorites(kind: str | None = None) -> list[dict[str, Any]]:
+    return get_db().list_favorites(kind)
+
+
+def add_search_history(kind: str, keyword: str) -> None:
+    get_db().add_search_history(kind, keyword)
+
+
+def list_search_history(kind: str, limit: int = 12) -> list[str]:
+    return get_db().list_search_history(kind, limit)
+
+
+def clear_search_history(kind: str) -> None:
+    get_db().clear_search_history(kind)

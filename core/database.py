@@ -14,7 +14,7 @@ from typing import Any, Iterable
 
 from core.models import MusicSource, Playlist, Track
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _PLAYBACK_FIELDS = (
     "playlist_id",
@@ -90,6 +90,67 @@ _TABLE_DDL: dict[str, str] = {
             payload TEXT NOT NULL DEFAULT '{}'
         )
     """,
+    # v5 · 三模式升级：视频 CMS 采集源。
+    "video_sources": """
+        CREATE TABLE IF NOT EXISTS video_sources (
+            id             TEXT PRIMARY KEY,
+            name           TEXT NOT NULL DEFAULT '',
+            url            TEXT NOT NULL DEFAULT '',
+            detail         TEXT NOT NULL DEFAULT '',
+            enabled        INTEGER NOT NULL DEFAULT 1,
+            is_adult       INTEGER NOT NULL DEFAULT 0,
+            health         INTEGER NOT NULL DEFAULT 0,
+            failures       INTEGER NOT NULL DEFAULT 0,
+            disabled_until REAL NOT NULL DEFAULT 0,
+            created_at     REAL NOT NULL DEFAULT 0
+        )
+    """,
+    # v5 · 番剧规则：整条规则序列化进 payload，字段仅用于展示和筛选。
+    "anime_rules": """
+        CREATE TABLE IF NOT EXISTS anime_rules (
+            id         TEXT PRIMARY KEY,
+            name       TEXT NOT NULL DEFAULT '',
+            payload    TEXT NOT NULL DEFAULT '{}',
+            enabled    INTEGER NOT NULL DEFAULT 1,
+            origin     TEXT NOT NULL DEFAULT '',
+            version    TEXT NOT NULL DEFAULT '',
+            updated_at REAL NOT NULL DEFAULT 0
+        )
+    """,
+    # v5 · 视频/动漫续播进度。音乐仍沿用 playback_state。
+    "media_progress": """
+        CREATE TABLE IF NOT EXISTS media_progress (
+            kind        TEXT NOT NULL,
+            media_id    TEXT NOT NULL,
+            episode_id  TEXT NOT NULL,
+            position_ms INTEGER NOT NULL DEFAULT 0,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            status      TEXT NOT NULL DEFAULT 'watching',
+            updated_at  REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (kind, media_id, episode_id)
+        )
+    """,
+    # v5 · 跨模式收藏。
+    "media_favorites": """
+        CREATE TABLE IF NOT EXISTS media_favorites (
+            kind       TEXT NOT NULL,
+            media_id   TEXT NOT NULL,
+            title      TEXT NOT NULL DEFAULT '',
+            cover      TEXT NOT NULL DEFAULT '',
+            payload    TEXT NOT NULL DEFAULT '{}',
+            created_at REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (kind, media_id)
+        )
+    """,
+    # v5 · 搜索历史，按模式隔离。
+    "search_history": """
+        CREATE TABLE IF NOT EXISTS search_history (
+            kind       TEXT NOT NULL,
+            keyword    TEXT NOT NULL,
+            searched_at REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (kind, keyword)
+        )
+    """,
 }
 
 _INDEX_DDL: dict[str, str] = {
@@ -97,6 +158,18 @@ _INDEX_DDL: dict[str, str] = {
     "idx_playlist_tracks_track": (
         "CREATE INDEX IF NOT EXISTS idx_playlist_tracks_track "
         "ON playlist_tracks(track_id)"
+    ),
+    "idx_media_progress_media": (
+        "CREATE INDEX IF NOT EXISTS idx_media_progress_media "
+        "ON media_progress(kind, media_id)"
+    ),
+    "idx_media_favorites_kind": (
+        "CREATE INDEX IF NOT EXISTS idx_media_favorites_kind "
+        "ON media_favorites(kind, created_at)"
+    ),
+    "idx_search_history_kind": (
+        "CREATE INDEX IF NOT EXISTS idx_search_history_kind "
+        "ON search_history(kind, searched_at)"
     ),
 }
 
@@ -338,6 +411,85 @@ class Database:
                 ],
             )
 
+    # ---------- video sources (v5) ----------
+
+    def load_video_sources(self) -> list[dict[str, Any]]:
+        rows = []
+        for row in self._connection.execute("SELECT * FROM video_sources ORDER BY rowid"):
+            item = dict(row)
+            item["enabled"] = bool(item.get("enabled"))
+            item["is_adult"] = bool(item.get("is_adult"))
+            rows.append(item)
+        return rows
+
+    def save_video_source(self, source: dict[str, Any]) -> None:
+        fields = (
+            "id", "name", "url", "detail", "enabled", "is_adult", "health",
+            "failures", "disabled_until", "created_at",
+        )
+        values: list[Any] = []
+        for key in fields:
+            raw = source.get(key)
+            if key in ("id", "name", "url", "detail"):
+                values.append(str(raw or ""))
+            else:
+                values.append(raw)
+        values[4] = 1 if source.get("enabled") else 0
+        values[5] = 1 if source.get("is_adult") else 0
+        values[6] = int(values[6] or 0)
+        values[7] = int(values[7] or 0)
+        values[8] = float(values[8] or 0)
+        values[9] = float(values[9] or time.time())
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO video_sources(" + ", ".join(fields) + ") VALUES ("
+                + ", ".join("?" for _ in fields) + ") "
+                "ON CONFLICT(id) DO UPDATE SET "
+                + ", ".join(f"{key} = excluded.{key}" for key in fields[1:]),
+                values,
+            )
+
+    def delete_video_source(self, source_id: str) -> None:
+        with self._connection:
+            self._connection.execute("DELETE FROM video_sources WHERE id = ?", (source_id,))
+
+    def replace_video_sources(self, sources: list[dict[str, Any]]) -> None:
+        with self._connection:
+            self._connection.execute("DELETE FROM video_sources")
+        for source in sources:
+            self.save_video_source(source)
+
+    # ---------- anime rules (v5) ----------
+
+    def load_anime_rules(self) -> list[dict[str, Any]]:
+        rules: list[dict[str, Any]] = []
+        for row in self._connection.execute("SELECT * FROM anime_rules ORDER BY rowid"):
+            item = dict(row)
+            item["enabled"] = bool(item.get("enabled"))
+            item["payload"] = _decode(str(item.get("payload", "{}")))
+            rules.append(item)
+        return rules
+
+    def save_anime_rule(self, rule: dict[str, Any]) -> None:
+        payload = json.dumps(rule.get("payload", {}), ensure_ascii=False)
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO anime_rules(id, name, payload, enabled, origin, version, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET name = excluded.name, payload = excluded.payload, "
+                "enabled = excluded.enabled, origin = excluded.origin, "
+                "version = excluded.version, updated_at = excluded.updated_at",
+                (
+                    str(rule.get("id", "")), str(rule.get("name", "")), payload,
+                    1 if rule.get("enabled") else 0, str(rule.get("origin", "")),
+                    str(rule.get("version", "")), float(rule.get("updated_at") or time.time()),
+                ),
+            )
+
+    def delete_anime_rule(self, rule_id: str) -> None:
+        with self._connection:
+            self._connection.execute("DELETE FROM anime_rules WHERE id = ?", (rule_id,))
+
     # ---------- library ----------
 
     def load_library(self) -> tuple[dict[str, Track], dict[str, Playlist]]:
@@ -403,6 +555,103 @@ class Database:
                 "VALUES (?, ?, ?)",
                 members,
             )
+
+    # ---------- media progress / favorites / history (v5) ----------
+
+    def save_media_progress(self, progress: Any) -> None:
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO media_progress(kind, media_id, episode_id, position_ms, "
+                "duration_ms, status, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(kind, media_id, episode_id) DO UPDATE SET "
+                "position_ms = excluded.position_ms, duration_ms = excluded.duration_ms, "
+                "status = excluded.status, updated_at = excluded.updated_at",
+                (
+                    progress.kind.value, progress.media_id, progress.episode_id,
+                    int(progress.position_ms), int(progress.duration_ms),
+                    progress.status.value, float(progress.updated_at or time.time()),
+                ),
+            )
+
+    def load_media_progress(self, kind: str, media_id: str, episode_id: str) -> dict[str, Any] | None:
+        row = self._connection.execute(
+            "SELECT * FROM media_progress WHERE kind = ? AND media_id = ? AND episode_id = ?",
+            (kind, media_id, episode_id),
+        ).fetchone()
+        return dict(row) if row is not None else None
+
+    def list_media_progress(self, kind: str | None = None) -> list[dict[str, Any]]:
+        if kind:
+            rows = self._connection.execute(
+                "SELECT * FROM media_progress WHERE kind = ? ORDER BY updated_at DESC", (kind,)
+            )
+        else:
+            rows = self._connection.execute(
+                "SELECT * FROM media_progress ORDER BY updated_at DESC"
+            )
+        return [dict(row) for row in rows]
+
+    def save_favorite(self, kind: str, media_id: str, title: str, cover: str,
+                      payload: dict[str, Any] | None = None) -> None:
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO media_favorites(kind, media_id, title, cover, payload, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(kind, media_id) DO UPDATE SET "
+                "title = excluded.title, cover = excluded.cover, payload = excluded.payload",
+                (kind, media_id, title, cover,
+                 json.dumps(payload or {}, ensure_ascii=False), time.time()),
+            )
+
+    def delete_favorite(self, kind: str, media_id: str) -> None:
+        with self._connection:
+            self._connection.execute(
+                "DELETE FROM media_favorites WHERE kind = ? AND media_id = ?", (kind, media_id)
+            )
+
+    def is_favorite(self, kind: str, media_id: str) -> bool:
+        return self._connection.execute(
+            "SELECT 1 FROM media_favorites WHERE kind = ? AND media_id = ?",
+            (kind, media_id),
+        ).fetchone() is not None
+
+    def list_favorites(self, kind: str | None = None) -> list[dict[str, Any]]:
+        if kind:
+            rows = self._connection.execute(
+                "SELECT * FROM media_favorites WHERE kind = ? ORDER BY created_at DESC", (kind,)
+            )
+        else:
+            rows = self._connection.execute(
+                "SELECT * FROM media_favorites ORDER BY created_at DESC"
+            )
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = _decode(str(item.get("payload", "{}")))
+            result.append(item)
+        return result
+
+    def add_search_history(self, kind: str, keyword: str) -> None:
+        keyword = keyword.strip()
+        if not keyword:
+            return
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO search_history(kind, keyword, searched_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(kind, keyword) DO UPDATE SET searched_at = excluded.searched_at",
+                (kind, keyword, time.time()),
+            )
+
+    def list_search_history(self, kind: str, limit: int = 12) -> list[str]:
+        rows = self._connection.execute(
+            "SELECT keyword FROM search_history WHERE kind = ? "
+            "ORDER BY searched_at DESC LIMIT ?",
+            (kind, limit),
+        )
+        return [str(row["keyword"]) for row in rows]
+
+    def clear_search_history(self, kind: str) -> None:
+        with self._connection:
+            self._connection.execute("DELETE FROM search_history WHERE kind = ?", (kind,))
 
 
 def _decode(raw: str) -> Any:

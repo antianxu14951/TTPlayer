@@ -571,6 +571,12 @@ class SettingsDialog(QDialog):
         hint.setWordWrap(True)
         layout.addWidget(hint)
 
+        # v2.0：视频源 / 番剧规则 / 播放设置独立入口
+        media_settings_button = QPushButton("视频与动漫设置…")
+        media_settings_button.setObjectName("primaryButton")
+        media_settings_button.clicked.connect(self._open_media_settings)
+        layout.addWidget(media_settings_button)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         content = transparent_panel(QWidget())
@@ -766,6 +772,11 @@ class SettingsDialog(QDialog):
         button_row.addWidget(self.cancel_button)
         button_row.addWidget(self.save_button)
         layout.addLayout(button_row)
+
+    def _open_media_settings(self) -> None:
+        from ui.media_settings import MediaSettingsDialog
+
+        MediaSettingsDialog(self).exec()
 
     def _on_theme_clicked(self, button: QPushButton) -> None:
         """预览主题：点击即发信号，由主窗口立即应用（不等保存）。"""

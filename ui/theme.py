@@ -603,6 +603,60 @@ QSplitter#contentSplitter::handle:vertical:hover {
 }
 #emptyTitle { font-size: 15px; font-weight: 700; color: @@TEXT@@; }
 #emptyHint { color: @@MUTED2@@; font-size: 12px; }
+
+/* ---------- v2.0 三模式 UI ---------- */
+#modeSwitch { background: transparent; }
+#modeButton {
+    background: @@SURFACE_ALT@@; color: @@SECONDARY@@;
+    border: 1px solid @@BORDER@@; border-radius: 10px;
+    font-size: 12px; font-weight: 500; padding: 0 10px;
+}
+#modeButton:hover { background: @@SURFACE_HOVER@@; color: @@TEXT@@; }
+#modeButton:checked {
+    background: @@TINT@@; color: @@ACCENT_DEEP@@;
+    border-color: @@ACCENT@@; font-weight: 600;
+}
+#videoRail, #animeSidebar { background: @@SURFACE_ALT@@; border-right: 1px solid @@BORDER@@; }
+#railButton {
+    background: @@SURFACE@@; color: @@SECONDARY@@;
+    border: 1px solid @@BORDER@@; border-radius: 12px; font-size: 15px;
+}
+#railButton:hover, #railButton:checked { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
+#videoTopbar, #animeTopbar { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 14px; }
+#videoStage, #animeStage { background: #000000; border-radius: 12px; }
+#videoQueue { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px; }
+#episodeList::item, #resultList::item, #calendarList::item {
+    padding: 8px 10px; border-radius: 8px; color: @@BODY@@; font-size: 12px;
+}
+#episodeList::item:selected, #resultList::item:selected, #calendarList::item:selected {
+    background: @@TINT@@; color: @@ACCENT_DEEP@@;
+}
+#animeBanner { background: @@ACCENT_DEEP@@; border-radius: 14px; }
+#bannerTitle { color: @@ON_ACCENT@@; font-size: 20px; font-weight: 700; }
+#bannerSubtitle { color: @@ON_ACCENT@@; font-size: 11px; }
+#episodeCard {
+    background: @@SURFACE@@; color: @@TEXT@@;
+    border: 1px solid @@BORDER@@; border-radius: 10px; font-size: 12px;
+}
+#episodeCard:hover { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
+#episodeScroll { background: transparent; border: none; }
+#primaryButton {
+    background: @@ACCENT@@; color: @@ON_ACCENT@@;
+    border: none; border-radius: 10px; font-size: 12px; font-weight: 600;
+    padding: 0 16px;
+}
+#primaryButton:hover { background: @@ACCENT_HOVER@@; }
+#primaryButton:pressed { background: @@ACCENT_PRESS@@; }
+#functionSlot QComboBox, #utilityCombo {
+    background: @@SURFACE_ALT@@; color: @@TEXT@@;
+    border: 1px solid @@BORDER@@; border-radius: 8px; font-size: 11px; padding: 2px 6px;
+}
+#functionSlot QToolButton {
+    background: @@SURFACE_ALT@@; color: @@SECONDARY@@;
+    border: 1px solid @@BORDER@@; border-radius: 8px; font-size: 11px; padding: 3px 8px;
+}
+#functionSlot QToolButton:hover { background: @@TINT@@; color: @@ACCENT_DEEP@@; }
+#functionSlot QToolButton:checked { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
 """
 
 

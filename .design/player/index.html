@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TT播放器 · 三模式高保真原型</title>
+<style>
+  :root {
+    --ground: #F7F4EE;
+    --surface: #FFFFFF;
+    --surface-alt: #FBF9F5;
+    --border: #EAE6DE;
+    --border-soft: #F0EDE6;
+    --ink: #1E2333;
+    --body: #3A4255;
+    --secondary: #596073;
+    --muted: #939AA9;
+    --accent: #F5513A;
+    --accent-deep: #D8402C;
+    --tint: #FDEDE8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 0 48px;
+    background: var(--ground);
+    color: var(--ink);
+    font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  .wrap { width: 1120px; max-width: calc(100% - 32px); margin: 0 auto; }
+  .head { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 16px; }
+  .head h1 { margin: 0 0 6px; font-size: 20px; font-weight: 700; letter-spacing: .3px; }
+  .head p { margin: 0; font-size: 12px; color: var(--muted); }
+  .switch { display: inline-flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; }
+  .switch button {
+    width: 84px; height: 34px; border: 0; border-radius: 9px; cursor: pointer;
+    background: transparent; color: var(--secondary); font: 12px/1 inherit; font-family: inherit;
+    transition: background .18s ease, color .18s ease, transform .18s ease;
+  }
+  .switch button:hover { background: var(--surface-alt); color: var(--body); }
+  .switch button[aria-pressed="true"] { background: var(--tint); color: var(--accent-deep); font-weight: 600; }
+  .switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .stage {
+    position: relative; width: 1120px; height: 760px; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    box-shadow: 0 18px 48px rgba(30, 35, 51, .08);
+  }
+  .frame {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    opacity: 0; transform: scale(1.015) translateY(8px); pointer-events: none;
+    transition: opacity .32s ease, transform .48s cubic-bezier(.2, .8, .2, 1);
+  }
+  .frame.is-active { opacity: 1; transform: none; }
+  .legend { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 20px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; }
+  .card h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--accent-deep); }
+  .card dl { margin: 0; }
+  .card div { display: flex; justify-content: space-between; gap: 12px; padding: 5px 0; border-bottom: 1px solid var(--border-soft); font-size: 11px; }
+  .card div:last-child { border-bottom: 0; }
+  .card dt { color: var(--muted); white-space: nowrap; }
+  .card dd { margin: 0; color: var(--body); text-align: right; }
+  .note { margin-top: 16px; padding: 14px 18px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 12px 12px 0; font-size: 12px; line-height: 1.8; color: var(--body); }
+  .note strong { color: var(--accent-deep); }
+  .keys { margin-top: 8px; font-size: 11px; color: var(--muted); }
+  @media (max-width: 1180px) {
+    body { overflow-x: auto; }
+    .head { align-items: flex-start; flex-direction: column; }
+    .legend { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .frame { transition: none; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>TT播放器 · 三模式高保真原型</h1>
+      <p>同一窗口内切换音乐 / 视频 / 动漫，侧栏、顶栏、内容栅格与播放条一起重构</p>
+    </div>
+    <div class="switch" role="group" aria-label="播放器模式">
+      <button type="button" data-go="music" aria-pressed="true">音乐</button>
+      <button type="button" data-go="video" aria-pressed="false">视频</button>
+      <button type="button" data-go="anime" aria-pressed="false">动漫</button>
+    </div>
+  </div>
+
+  <div class="stage" id="stage" aria-live="polite">
+    <img class="frame is-active" data-mode="music" src="music.svg" alt="音乐模式：歌单侧栏与曲目表格">
+    <img class="frame" data-mode="video" src="video.svg" alt="视频模式：图标轨道、播放舞台与剧集队列">
+    <img class="frame" data-mode="anime" src="anime.svg" alt="动漫模式：追番日历与季度分集网格">
+  </div>
+
+  <div class="legend">
+    <div class="card">
+      <h2>音乐 · 表格型</h2>
+      <dl>
+        <div><dt>左侧栏</dt><dd>252 px · 歌单列表</dd></div>
+        <div><dt>顶栏</dt><dd>68 px · 搜索 + 模式</dd></div>
+        <div><dt>主区</dt><dd>继续听卡 + 最近播放表</dd></div>
+        <div><dt>播放条</dt><dd>104 px · 随机 / 循环 / 音量</dd></div>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>视频 · 舞台型</h2>
+      <dl>
+        <div><dt>左侧栏</dt><dd>76 px · 图标轨道</dd></div>
+        <div><dt>顶栏</dt><dd>60 px · 面包屑 + 模式</dd></div>
+        <div><dt>主区</dt><dd>720×405 舞台 + 右侧队列</dd></div>
+        <div><dt>播放条</dt><dd>104 px · 倍速 / 全屏 / 画中画</dd></div>
+      </dl>
+    </div>
+    <div class="card">
+      <h2>动漫 · 追番型</h2>
+      <dl>
+        <div><dt>左侧栏</dt><dd>232 px · 日历 + 追番列表</dd></div>
+        <div><dt>顶栏</dt><dd>72 px · 搜索 + 模式</dd></div>
+        <div><dt>主区</dt><dd>横幅 + 3 列分集卡</dd></div>
+        <div><dt>播放条</dt><dd>104 px · 已看 / 自动连播 / 弹幕</dd></div>
+      </dl>
+    </div>
+  </div>
+
+  <div class="note">
+    <strong>布局重构原则：</strong>固定不变的只有窗口尺寸、品牌标识、模式切换组件和三色规则；侧栏宽度与语义、顶栏高度、主区栅格形态、播放条右侧功能位都随模式整体替换，而不是往同一套音乐表格里塞不同内容。红色 <strong>#F5513A</strong> 在三种模式里始终表示「正在播放 / 当前选中 / 主操作」，不引入第二种强调色。
+    <div class="keys">点击顶部按钮或按 ← → 方向键切换模式。</div>
+  </div>
+</div>
+<script>
+  (function () {
+    var order = ["music", "video", "anime"];
+    var frames = Array.prototype.slice.call(document.querySelectorAll(".frame"));
+    var buttons = Array.prototype.slice.call(document.querySelectorAll(".switch button"));
+    function show(mode) {
+      frames.forEach(function (frame) {
+        frame.classList.toggle("is-active", frame.dataset.mode === mode);
+      });
+      buttons.forEach(function (button) {
+        button.setAttribute("aria-pressed", String(button.dataset.go === mode));
+      });
+    }
+    buttons.forEach(function (button) {
+      button.addEventListener("click", function () { show(button.dataset.go); });
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      var active = frames.findIndex(function (frame) { return frame.classList.contains("is-active"); });
+      var step = event.key === "ArrowRight" ? 1 : -1;
+      show(order[(active + step + order.length) % order.length]);
+    });
+  }());
+</script>
+</body>
+</html>

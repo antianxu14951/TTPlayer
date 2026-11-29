@@ -17,12 +17,12 @@ import re
 # ---------------------------------------------------------------------------
 # Current version — semantic versioning (major.minor.patch)
 # ---------------------------------------------------------------------------
-MAJOR = 1
-MINOR = 3
-PATCH = 1
+MAJOR = 2
+MINOR = 0
+PATCH = 0
 
 # Codename, echoing the default "暖白晨光" theme so build and UI share a voice.
-CODENAME = "晨光"
+CODENAME = "三合一"
 
 # ISO 8601 release date.
 RELEASE_DATE = "2026-11-29"
@@ -69,6 +69,18 @@ RELEASES: tuple[dict[str, object], ...] = (
         "version": VERSION,
         "codename": CODENAME,
         "date": RELEASE_DATE,
+        "notes": (
+            "三模式播放器：音乐 / 视频 / 动漫在同一窗口内切换，侧栏、顶栏与主区布局随模式重构",
+            "视频模式：Apple CMS 多源并发搜索、分页聚合、健康度停用、m3u8 优先线路与详情页兜底",
+            "动漫模式：Kazumi 规则（XPath / JSONPath）解析、分集地址三层解析、Bangumi 放送日历",
+            "内置本地代理与 hls.js：HLS 播放、倍速、全屏、画中画、广告过滤与跨域资源透传",
+            "新增视频源 / 番剧规则 / 播放设置页面；原有音乐功能零回归",
+        ),
+    },
+    {
+        "version": "1.3.1",
+        "codename": "晨光",
+        "date": "2026-11-29",
         "notes": (
             "移除桌面宠物挂件：相关源码、动画素材与设置项一并删除，安装包体积更小",
             "清理旧版本残留的宠物配置，升级后不再读取孤儿设置项",

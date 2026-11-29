@@ -81,6 +81,10 @@ APP_DATAS.append(
     # LX 音源宿主脚本：core/lx_proc.py 通过 __file__ 定位。
     (os.path.join(ROOT, "core", "js", "lx_host.js"), os.path.join("app", "core", "js")),
 )
+# v2.0 播放器 Web 层：随精简包升级，hls.js 内置离线可用。
+for js_file in sorted((Path(ROOT) / "assets" / "js").glob("*")):
+    if js_file.is_file():
+        APP_DATAS.append((str(js_file), os.path.join("app", "assets", "js")))
 for source, _target in APP_DATAS:
     assert not str(source).lower().endswith((".db", ".db-wal", ".db-shm")), (
         "打包数据不得包含 SQLite 数据库文件"
@@ -97,9 +101,18 @@ BUSINESS_EXCLUDES = [
     "core.models", "core.music_source", "core.native_search",
     "core.douyin", "core.ffmpeg_bin", "core.lx_bootstrap",
     "core.lx_proc", "core.lx_source",
+    # v2.0 新增模块
+    "core.media", "core.net", "core.video", "core.anime",
+    "core.media.models", "core.media.health",
+    "core.net.http", "core.net.ssrf", "core.net.proxy",
+    "core.video.cms", "core.video.service",
+    "core.anime.rule", "core.anime.strategy", "core.anime.service", "core.anime.resolver",
     "ui.main_window", "ui.background", "ui.branding", "ui.dialogs",
     "ui.formatting", "ui.icons", "ui.queue_popup", "ui.queue_view",
     "ui.search_page", "ui.texts", "ui.theme", "ui.themes", "ui.toast",
+    "ui.mode_switch", "ui.player_bar", "ui.media_settings",
+    "ui.player", "ui.player.hls_player", "ui.player.resolver_page",
+    "ui.views", "ui.views.video_view", "ui.views.anime_view",
 ]
 
 # 业务的第三方依赖：静态分析看不到动态 import 的 main，必须显式列出，
@@ -113,6 +126,9 @@ RUNTIME_HIDDEN_IMPORTS = [
     "mutagen.id3", "mutagen._vorbis",
     "PySide6.QtCore", "PySide6.QtGui", "PySide6.QtWidgets",
     "PySide6.QtMultimedia", "PySide6.QtNetwork",
+    # v2.0 播放内核与规则解析
+    "PySide6.QtWebEngineWidgets", "PySide6.QtWebChannel", "PySide6.QtWebEngineCore",
+    "lxml", "lxml.etree", "jsonpath_ng", "jsonpath_ng.ext",
 ]
 
 a = Analysis(
