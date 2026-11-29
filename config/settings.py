@@ -69,9 +69,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "playback_mode": "list_loop",
     "theme": "daylight",
     "background_image": "",
-    # 桌面宠物挂件：enabled 控制开关，breed 为品种 id（core.pet.BREEDS）。
-    "pet_enabled": False,
-    "pet_breed": "orange",
 }
 
 _db: Any = None
@@ -235,7 +232,14 @@ def atomic_write_json(path: Path, payload: Any) -> None:
 
 # 已废弃的配置键：功能删除后从 DEFAULT_CONFIG 移除，但旧用户数据库里可能
 # 仍有残留行——load/save 时统一剔除并删除，避免被原样写回。
-_REMOVED_KEYS = ("background_opacity", "ripple_effect")
+_REMOVED_KEYS = (
+    "background_opacity",
+    "ripple_effect",
+    # 桌面宠物挂件已移除（v1.3.1）：老库里残留的开关/品种/存档键一并清掉。
+    "pet_enabled",
+    "pet_breed",
+    "pet.state",
+)
 
 
 def load_config() -> dict[str, Any]:

@@ -19,7 +19,7 @@ import re
 # ---------------------------------------------------------------------------
 MAJOR = 1
 MINOR = 3
-PATCH = 0
+PATCH = 1
 
 # Codename, echoing the default "暖白晨光" theme so build and UI share a voice.
 CODENAME = "晨光"
@@ -69,6 +69,16 @@ RELEASES: tuple[dict[str, object], ...] = (
         "version": VERSION,
         "codename": CODENAME,
         "date": RELEASE_DATE,
+        "notes": (
+            "移除桌面宠物挂件：相关源码、动画素材与设置项一并删除，安装包体积更小",
+            "清理旧版本残留的宠物配置，升级后不再读取孤儿设置项",
+            "播放器、音源、主题与曲库功能保持不变",
+        ),
+    },
+    {
+        "version": "1.3.0",
+        "codename": CODENAME,
+        "date": "2026-11-29",
         "notes": (
             "修复音源加载：全包内置 Node.js 运行时，其他电脑打开不再提示「没有可用音源」",
             "FFmpeg 改为使用程序内置的 runtime/ffmpeg，设置中不再需要手动指定路径",
