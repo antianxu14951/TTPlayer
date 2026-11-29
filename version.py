@@ -18,7 +18,7 @@ import re
 # Current version — semantic versioning (major.minor.patch)
 # ---------------------------------------------------------------------------
 MAJOR = 2
-MINOR = 0
+MINOR = 1
 PATCH = 0
 
 # Codename, echoing the default "暖白晨光" theme so build and UI share a voice.
@@ -69,6 +69,15 @@ RELEASES: tuple[dict[str, object], ...] = (
         "version": VERSION,
         "codename": CODENAME,
         "date": RELEASE_DATE,
+        "notes": (
+            "修复切换/启动视频与动漫模式时，播放桥收到空参数导致程序异常退出的问题",
+            "播放器与网页桥接的通信参数统一为字符串，杜绝空值触发 Qt 元对象转换崩溃",
+        ),
+    },
+    {
+        "version": "2.0.0",
+        "codename": CODENAME,
+        "date": "2026-11-29",
         "notes": (
             "三模式播放器：音乐 / 视频 / 动漫在同一窗口内切换，侧栏、顶栏与主区布局随模式重构",
             "视频模式：Apple CMS 多源并发搜索、分页聚合、健康度停用、m3u8 优先线路与详情页兜底",
