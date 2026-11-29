@@ -9,7 +9,11 @@
 
   function emit(name, value) {
     if (bridge && typeof bridge.onEvent === 'function') {
-      try { bridge.onEvent(name, value); } catch (e) {}
+      // QWebChannel 会把 null/undefined/NaN 序列化为 JSON null；PySide 槽函数
+      // 收到 QJsonValue(null) 无法转成 PyObjectWrapper，会直接崩溃。统一转字符串。
+      var payload = (value === null || value === undefined ||
+        (typeof value === 'number' && !isFinite(value))) ? '' : String(value);
+      try { bridge.onEvent(name, payload); } catch (e) {}
     }
   }
 
@@ -57,14 +61,14 @@
           showError('视频加载失败：' + (data.details || '未知错误'));
         }
       });
-      hls.on(Hls.Events.MANIFEST_PARSED, function () { emit('ready', null); });
+      hls.on(Hls.Events.MANIFEST_PARSED, function () { emit('ready', ''); });
     } else if (url.indexOf('.m3u8') >= 0 && video.canPlayType('application/vnd.apple.mpegurl')) {
       video.src = url;
-      emit('ready', null);
+      emit('ready', '');
     } else {
       video.src = url;
       video.load();
-      emit('ready', null);
+      emit('ready', '');
     }
   }
 
@@ -76,7 +80,7 @@
   });
   video.addEventListener('play', function () { emit('state', 'playing'); });
   video.addEventListener('pause', function () { emit('state', 'paused'); });
-  video.addEventListener('ended', function () { emit('ended', null); });
+  video.addEventListener('ended', function () { emit('ended', ''); });
   video.addEventListener('error', function () {
     var code = video.error ? video.error.code : 0;
     showError('视频解码失败（错误码 ' + code + '）');
@@ -84,7 +88,7 @@
 
   new QWebChannel(qt.webChannelTransport, function (channel) {
     bridge = channel.objects.bridge;
-    emit('bridgeReady', null);
+    emit('bridgeReady', '');
   });
 
   window.ttPlayer = {

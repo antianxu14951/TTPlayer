@@ -23,8 +23,10 @@ class PlayerBridge(QObject):
 
     eventReceived = Signal(str, object)
 
-    @Slot(str, object)
-    def onEvent(self, name: str, value: Any) -> None:  # noqa: N802 - JS 调用约定
+    @Slot(str, str)
+    def onEvent(self, name: str, value: str) -> None:  # noqa: N802 - JS 调用约定
+        # 参数必须是 str：QWebChannel 传来的 QJsonValue(null) 无法转换为
+        # PyObjectWrapper，会触发 PySide6 段错误（QTBUG 相关）。JS 侧已归一化。
         self.eventReceived.emit(name, value)
 
 
