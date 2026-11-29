@@ -18,7 +18,7 @@ import re
 # Current version — semantic versioning (major.minor.patch)
 # ---------------------------------------------------------------------------
 MAJOR = 2
-MINOR = 1
+MINOR = 2
 PATCH = 0
 
 # Codename, echoing the default "暖白晨光" theme so build and UI share a voice.
@@ -69,6 +69,16 @@ RELEASES: tuple[dict[str, object], ...] = (
         "version": VERSION,
         "codename": CODENAME,
         "date": RELEASE_DATE,
+        "notes": (
+            "视频与动漫界面精简为搜索态 / 观看态：默认只显示搜索框，选片后才出现播放器与播放条",
+            "新增返回搜索入口；后台多源结果返回时不再打断正在观看的内容",
+            "移除视频空图标轨道、动漫大红横幅与空侧栏等未使用的框架",
+        ),
+    },
+    {
+        "version": "2.1.0",
+        "codename": CODENAME,
+        "date": "2026-11-29",
         "notes": (
             "修复切换/启动视频与动漫模式时，播放桥收到空参数导致程序异常退出的问题",
             "播放器与网页桥接的通信参数统一为字符串，杜绝空值触发 Qt 元对象转换崩溃",

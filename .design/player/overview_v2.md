@@ -27,9 +27,9 @@
 
 - 5 组自动化测试全通过：schema 增量升级、代理 m3u8 重写与 SSRF、视频多源并发与超时隔离、动漫规则解析、三模式切换与音乐零回归。
 - 编译、冒烟、offscreen 截图均正常：`mode-music.png` / `mode-video.png` / `mode-anime.png`。
-- 打包自检 `--check` 返回 `local: 2.1.0`；主程序 `--launch` 持续运行。
+- 打包自检 `--check` 返回 `local: 2.2.0`；主程序 `--launch` 持续运行。
 - 全包含 QtWebEngine、lxml、Node 运行时；精简包含全部新增业务模块与 hls.js。
-- Release：https://github.com/antianxu14951/TTPlayer/releases/tag/v2.1.0
+- Release：https://github.com/antianxu14951/TTPlayer/releases/tag/v2.2.0
 
 ## v2.1.0 热修（2026-11-29）
 
@@ -49,3 +49,12 @@
 
 - `develop` 开发并提交 → `master` 快进合并 → 推送远程 → 发 Release。
 - 版本号按项目规则：大版本升级 `2.0.0`（主版本 +1，其余归零）。
+
+## v2.2.0 界面精简：搜索优先
+
+- 默认态：视频 / 动漫进入后只有顶栏搜索框与居中引导，移除空播放器舞台、空队列、空播放条、无功能图标轨道与大红横幅。
+- 观看态：搜索结果单击选片后才出现播放器、剧集列表 / 分集卡片与播放条，顶栏出现「← 返回搜索」。
+- 后台多源结果陆续返回时只更新结果列表，不再把用户从观看态踢回搜索页。
+- 保持 MainWindow 依赖的公共 API 不变；音乐模式零回归。
+- 验证：新增 `tests/test_search_watch.py`，7 组测试全通过；四主题 QSS 渲染正常。
+- 截图：`mode-video.png` / `mode-anime.png`（搜索态），`mode-video-watch.png` / `mode-anime-watch.png`（观看态）。

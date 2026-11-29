@@ -616,24 +616,16 @@ QSplitter#contentSplitter::handle:vertical:hover {
     background: @@TINT@@; color: @@ACCENT_DEEP@@;
     border-color: @@ACCENT@@; font-weight: 600;
 }
-#videoRail, #animeSidebar { background: @@SURFACE_ALT@@; border-right: 1px solid @@BORDER@@; }
-#railButton {
-    background: @@SURFACE@@; color: @@SECONDARY@@;
-    border: 1px solid @@BORDER@@; border-radius: 12px; font-size: 15px;
-}
-#railButton:hover, #railButton:checked { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
 #videoTopbar, #animeTopbar { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 14px; }
 #videoStage, #animeStage { background: #000000; border-radius: 12px; }
 #videoQueue { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px; }
+#queueTitle { color: @@TEXT@@; font-size: 13px; font-weight: 600; }
 #episodeList::item, #resultList::item, #calendarList::item {
     padding: 8px 10px; border-radius: 8px; color: @@BODY@@; font-size: 12px;
 }
 #episodeList::item:selected, #resultList::item:selected, #calendarList::item:selected {
     background: @@TINT@@; color: @@ACCENT_DEEP@@;
 }
-#animeBanner { background: @@ACCENT_DEEP@@; border-radius: 14px; }
-#bannerTitle { color: @@ON_ACCENT@@; font-size: 20px; font-weight: 700; }
-#bannerSubtitle { color: @@ON_ACCENT@@; font-size: 11px; }
 #episodeCard {
     background: @@SURFACE@@; color: @@TEXT@@;
     border: 1px solid @@BORDER@@; border-radius: 10px; font-size: 12px;
@@ -657,6 +649,22 @@ QSplitter#contentSplitter::handle:vertical:hover {
 }
 #functionSlot QToolButton:hover { background: @@TINT@@; color: @@ACCENT_DEEP@@; }
 #functionSlot QToolButton:checked { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
+
+/* ---------- 搜索优先：搜索态 / 观看态 ---------- */
+#viewStack, #searchPage, #watchPage, #searchHero { background: transparent; }
+#backButton {
+    background: @@SURFACE@@; color: @@TEXT@@;
+    border: 1px solid @@BORDER@@; border-radius: 10px;
+    font-size: 16px; font-weight: 600;
+}
+#backButton:hover { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
+#searchHeroTitle { color: @@TEXT@@; font-size: 28px; font-weight: 700; }
+#searchHeroHint { color: @@MUTED2@@; font-size: 13px; }
+#resultList {
+    background: @@SURFACE@@; border: 1px solid @@BORDER@@;
+    border-radius: 12px; padding: 4px;
+}
+#animeWatchBar { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px; }
 """
 
 
