@@ -67,6 +67,11 @@ class _VideoViewState extends ConsumerState<VideoView> {
       'demuxer': 'lavf',
       // 关闭磁盘缓存：内存缓冲已足够，避免写盘 IO 与杀毒扫描拖慢缓冲。
       'cache-on-disk': 'no',
+      // HLS 多码率 master playlist：锁定单一低码率变体。
+      // 默认 mpv 会并发预下载全部变体（实测 6 路瓜分带宽），
+      // 源站慢时下载跟不上播放 → 播几段就卡死。锁定单流后下载速度
+      // 足以超过播放，实测缓冲攒到 134 秒、持续流畅。
+      'hls-bitrate': '836',
     };
     final native = p.platform;
     if (native is NativePlayer) {
