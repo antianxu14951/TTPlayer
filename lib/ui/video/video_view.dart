@@ -37,14 +37,20 @@ class _VideoViewState extends ConsumerState<VideoView> {
 
   /// 构造播放器并调优 libmpv 网络缓冲。
   ///
-  /// 复盘：libmpv 默认 `demuxer-readahead-secs=1`、`cache-secs=10`，
-  /// 在线流表现为「下载 1 秒、播 1 秒、卡一下」逐段加载。
-  /// bufferSize 只是缓冲池容量（demuxer-max-bytes），预读秒数才是闸门，
-  /// 必须显式拉大 readahead / cache-secs 才能整段连续播放。
+  /// 复盘：media_kit 默认 protocolWhitelist 缺 `httpproxy`，ffmpeg 的
+  /// HLS demuxer 打开子资源时 avformat_open_input 直接失败，mpv 随即
+  /// 回退到内置 playlist 解析器，把每个分片当独立文件逐个播放——
+  /// 表现即「一段一段加载」、总时长只有一个分片长。
+  /// 修复：补全白名单 + 强制 demuxer=lavf，让 ffmpeg hls demuxer
+  /// 把整条流当连续媒体处理，配合拉大的预读/缓存参数平滑播放。
   Player _createPlayer() {
     final p = Player(
       configuration: const PlayerConfiguration(
         bufferSize: 256 * 1024 * 1024,
+        protocolWhitelist: [
+          'udp', 'rtp', 'tcp', 'tls', 'data', 'file',
+          'http', 'https', 'crypto', 'httpproxy',
+        ],
       ),
     );
     const props = <String, String>{
@@ -57,6 +63,10 @@ class _VideoViewState extends ConsumerState<VideoView> {
       'demuxer-max-back-bytes': '64MiB',
       // 慢站握手/响应超时放宽，避免分片请求被掐断。
       'network-timeout': '15',
+      // 强制 ffmpeg 层 demuxer（含 hls），绕开 mpv playlist 解析器。
+      'demuxer': 'lavf',
+      // 关闭磁盘缓存：内存缓冲已足够，避免写盘 IO 与杀毒扫描拖慢缓冲。
+      'cache-on-disk': 'no',
     };
     final native = p.platform;
     if (native is NativePlayer) {

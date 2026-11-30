@@ -53,16 +53,22 @@ class ProxyServer {
     final server = _server;
     if (server == null) return;
     await for (final request in server) {
+      // 并发处理：串行 await 会让后续请求排队（seek/切集时旧请求收尾
+      // 最多拖到上游超时，新请求全部阻塞），必须逐请求独立处理。
+      unawaited(_handleSafe(request));
+    }
+  }
+
+  Future<void> _handleSafe(HttpRequest request) async {
+    try {
+      await _handle(request);
+    } on UnsafeUrlException catch (e) {
+      await _safeError(request, 502, e.message);
+    } catch (_) {
+      // 客户端 seek/切集导致断连属正常噪音，静默即可。
       try {
-        await _handle(request);
-      } on UnsafeUrlException catch (e) {
-        await _safeError(request, 502, e.message);
-      } catch (_) {
-        // 客户端 seek/切集导致断连属正常噪音，静默即可。
-        try {
-          await request.response.close();
-        } catch (_) {}
-      }
+        await request.response.close();
+      } catch (_) {}
     }
   }
 
