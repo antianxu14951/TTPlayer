@@ -24,13 +24,14 @@ Future<void> main() async {
   await windowManager.ensureInitialized();
   const windowOptions = WindowOptions(
     size: Size(1280, 820),
-    minimumSize: Size(1024, 680),
     title: 'TT播放器',
     center: true,
     backgroundColor: Colors.transparent,
     titleBarStyle: TitleBarStyle.normal,
   );
   await windowManager.waitUntilReadyToShow(windowOptions, () async {
+    // 固定窗口尺寸，禁止用户拉伸。
+    await windowManager.setResizable(false);
     await windowManager.show();
     await windowManager.focus();
   });

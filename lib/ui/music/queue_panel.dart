@@ -135,7 +135,7 @@ class _QueueRow extends ConsumerWidget {
           children: [
             SizedBox(
               width: 26,
-              // 当前曲目用动态音波图标替代序号。
+              // 当前曲目用音波图标替代序号。
               child: isCurrent
                   ? Icon(
                       Icons.graphic_eq_rounded,
@@ -144,7 +144,10 @@ class _QueueRow extends ConsumerWidget {
                     )
                   : Text(
                       '${index + 1}',
-                      style: TextStyle(fontSize: 12, color: c.muted),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: theme.textTheme.bodyMedium?.color,
+                      ),
                     ),
             ),
             const SizedBox(width: 8),
@@ -159,7 +162,10 @@ class _QueueRow extends ConsumerWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
-                      color: isCurrent ? c.accent : null,
+                      // 正在播放红色，未播放黑色。
+                      color: isCurrent
+                          ? c.accent
+                          : theme.textTheme.bodyMedium?.color,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -167,7 +173,12 @@ class _QueueRow extends ConsumerWidget {
                     '${track.artist}${track.source.isEmpty ? '' : ' · ${track.source}'}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: isCurrent
+                          ? c.accent
+                          : theme.textTheme.bodyMedium?.color,
+                    ),
                   ),
                 ],
               ),
