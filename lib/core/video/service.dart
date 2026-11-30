@@ -202,9 +202,19 @@ class VideoSearchController extends Notifier<VideoSearchState> {
   /// 详情接口：返回 (条目, 线路名列表, 推荐线路分集)；HTML 兜底解析。
   Future<(MediaItem, List<String>, List<Episode>)?> fetchDetail(
       MediaItem item) async {
-    final source =
+    var source =
         _sources.cast<VideoSource?>().firstWhere((s) => s!.id == item.source,
             orElse: () => null);
+    if (source == null) {
+      // 推荐/历史入口未经过 search()，_sources 为空 —— 从库补载后再找，
+      // 否则点开推荐卡片会因找不到源而播放失败。
+      final all = await AppDatabase.instance.loadVideoSources();
+      _sources = all;
+      source = all.cast<VideoSource?>().firstWhere(
+            (s) => s!.id == item.source,
+            orElse: () => null,
+          );
+    }
     if (source == null) return null;
     try {
       final sep = source.url.contains('?') ? '&' : '?';
@@ -225,3 +235,46 @@ class VideoSearchController extends Notifier<VideoSearchState> {
 final videoSearchProvider =
     NotifierProvider<VideoSearchController, VideoSearchState>(
         VideoSearchController.new);
+
+/// 首页推荐：取若干健康采集源的「最新」集合（ac=videolist 不带 wd），
+/// 跨源聚合成卡片组。失败源静默跳过，整批有超时死线，不阻塞主界面。
+final videoRecommendProvider = FutureProvider<List<VideoGroup>>((ref) async {
+  final db = AppDatabase.instance;
+  final settings = ref.watch(settingsProvider).value;
+  final timeoutMs = settings?.videoSourceTimeoutMs ?? 10000;
+  final filterAdult = settings?.videoFilterAdult ?? true;
+  final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
+  final sources = (await db.loadVideoSources())
+      .where((s) =>
+          s.enabled &&
+          !(s.isAdult && filterAdult) &&
+          (s.disabledUntil < now))
+      .take(6) // 只取前 6 个源，控制首屏加载与请求量
+      .toList();
+  if (sources.isEmpty) return const [];
+
+  final lists = await Future.wait(sources.map((s) async {
+    try {
+      final sep = s.url.contains('?') ? '&' : '?';
+      final resp = await http
+          .get('${s.url}${sep}ac=videolist&pg=1')
+          .timeout(Duration(milliseconds: timeoutMs));
+      return parseSearchList(resp.data, s.id, filterAdult: filterAdult);
+    } catch (_) {
+      return <MediaItem>[];
+    }
+  }));
+
+  final all = <MediaItem>[];
+  for (final list in lists) {
+    all.addAll(list);
+  }
+  final groups = aggregateResults(all);
+  // 推荐按源数量优先（多源影片更热门），再按集数文案完整度排序。
+  return groups.take(24).toList();
+});
+
+/// 观看历史：读本地 video_history 表（由播放链路写入）。
+final videoHistoryProvider = FutureProvider<List<VideoHistoryEntry>>((ref) async {
+  return AppDatabase.instance.loadVideoHistory();
+});

@@ -181,6 +181,22 @@ class AppDatabase {
             created_at REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (kind, media_id)
         )''',
+      'video_history': '''
+        CREATE TABLE IF NOT EXISTS video_history (
+            media_id      TEXT PRIMARY KEY,
+            title         TEXT NOT NULL DEFAULT '',
+            source        TEXT NOT NULL DEFAULT '',
+            raw_id        TEXT NOT NULL DEFAULT '',
+            cover         TEXT NOT NULL DEFAULT '',
+            year          TEXT NOT NULL DEFAULT '',
+            category      TEXT NOT NULL DEFAULT '',
+            remarks       TEXT NOT NULL DEFAULT '',
+            episode_id    TEXT NOT NULL DEFAULT '',
+            episode_title TEXT NOT NULL DEFAULT '',
+            position_ms   INTEGER NOT NULL DEFAULT 0,
+            duration_ms   INTEGER NOT NULL DEFAULT 0,
+            updated_at    REAL NOT NULL DEFAULT 0
+        )''',
       'search_history': '''
         CREATE TABLE IF NOT EXISTS search_history (
             kind        TEXT NOT NULL,
@@ -211,6 +227,8 @@ class AppDatabase {
           'ON playlist_tracks(track_id)',
       'CREATE INDEX IF NOT EXISTS idx_media_progress_media '
           'ON media_progress(kind, media_id)',
+      'CREATE INDEX IF NOT EXISTS idx_video_history_updated '
+          'ON video_history(updated_at DESC)',
       'CREATE INDEX IF NOT EXISTS idx_media_favorites_kind '
           'ON media_favorites(kind, created_at)',
       'CREATE INDEX IF NOT EXISTS idx_search_history_kind '
@@ -344,6 +362,57 @@ class AppDatabase {
       },
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
+  }
+
+  // ---------- 视频观看历史 ----------
+
+  Future<void> saveVideoHistory(VideoHistoryEntry e) async {
+    await _db.insert(
+      'video_history',
+      {
+        'media_id': e.mediaId,
+        'title': e.title,
+        'source': e.source,
+        'raw_id': e.rawId,
+        'cover': e.cover,
+        'year': e.year,
+        'category': e.category,
+        'remarks': e.remarks,
+        'episode_id': e.episodeId,
+        'episode_title': e.episodeTitle,
+        'position_ms': e.positionMs,
+        'duration_ms': e.durationMs,
+        'updated_at': e.updatedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<VideoHistoryEntry>> loadVideoHistory({int limit = 60}) async {
+    final rows = await _db.query(
+      'video_history',
+      orderBy: 'updated_at DESC',
+      limit: limit,
+    );
+    return rows.map((r) => VideoHistoryEntry(
+          mediaId: (r['media_id'] ?? '') as String,
+          title: (r['title'] ?? '') as String,
+          source: (r['source'] ?? '') as String,
+          rawId: (r['raw_id'] ?? '') as String,
+          cover: (r['cover'] ?? '') as String,
+          year: (r['year'] ?? '') as String,
+          category: (r['category'] ?? '') as String,
+          remarks: (r['remarks'] ?? '') as String,
+          episodeId: (r['episode_id'] ?? '') as String,
+          episodeTitle: (r['episode_title'] ?? '') as String,
+          positionMs: (r['position_ms'] ?? 0) as int,
+          durationMs: (r['duration_ms'] ?? 0) as int,
+          updatedAt: ((r['updated_at'] ?? 0) as num).toDouble(),
+        )).toList();
+  }
+
+  Future<void> clearVideoHistory() async {
+    await _db.delete('video_history');
   }
 
   // ---------- 视频源 ----------

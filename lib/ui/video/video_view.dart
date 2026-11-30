@@ -154,6 +154,27 @@ class _VideoViewState extends ConsumerState<VideoView> {
     _playEpisode(detail.$3.first);
   }
 
+  /// 写入/更新观看历史（媒体展示信息 + 当前集 + 进度）。
+  Future<void> _saveHistory(Episode episode) async {
+    final media = _current;
+    if (media == null) return;
+    await AppDatabase.instance.saveVideoHistory(VideoHistoryEntry(
+      mediaId: media.id,
+      title: media.title,
+      source: media.source,
+      rawId: media.rawId,
+      cover: media.cover,
+      year: media.year,
+      category: media.category,
+      remarks: media.remarks,
+      episodeId: episode.id,
+      episodeTitle: episode.title,
+      positionMs: _player.state.position.inMilliseconds,
+      durationMs: _player.state.duration.inMilliseconds,
+      updatedAt: DateTime.now().millisecondsSinceEpoch / 1000.0,
+    ));
+  }
+
   Future<void> _playEpisode(Episode episode) async {
     if (!mounted) return;
     setState(() {
@@ -176,6 +197,8 @@ class _VideoViewState extends ConsumerState<VideoView> {
     await _player.open(Media(episode.url, httpHeaders: headers));
     await _player.play();
     setState(() => _stageHint = '');
+    // 写入观看历史（进入播放即记录，切集时更新到最新集）。
+    await _saveHistory(episode);
     // 续播进度读取。
     final media = _current;
     if (media != null) {
@@ -200,6 +223,9 @@ class _VideoViewState extends ConsumerState<VideoView> {
         positionMs: _player.state.position.inMilliseconds,
         durationMs: _player.state.duration.inMilliseconds,
       ));
+      // 同步更新历史的最终进度，并让历史页下次读取最新数据。
+      await _saveHistory(ep);
+      ref.invalidate(videoHistoryProvider);
     }
     setState(() => _inWatch = false);
     // 退出沉浸态：恢复背景装饰层、清空标题栏观看信息。
@@ -239,13 +265,23 @@ class _SearchPage extends ConsumerStatefulWidget {
   ConsumerState<_SearchPage> createState() => _SearchPageState();
 }
 
+enum _HomeTab { recommend, history, search }
+
 class _SearchPageState extends ConsumerState<_SearchPage> {
   final _controller = TextEditingController();
+  _HomeTab _tab = _HomeTab.recommend;
 
   @override
   void dispose() {
     _controller.dispose();
     super.dispose();
+  }
+
+  void _doSearch() {
+    final kw = _controller.text.trim();
+    if (kw.isEmpty) return;
+    setState(() => _tab = _HomeTab.search);
+    ref.read(videoSearchProvider.notifier).search(kw);
   }
 
   @override
@@ -268,18 +304,12 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
                     hintText: '搜索影片（聚合全部采集源）',
                     prefixIcon: Icon(Icons.search, size: 20),
                   ),
-                  onSubmitted: (v) => ref
-                      .read(videoSearchProvider.notifier)
-                      .search(v),
+                  onSubmitted: (_) => _doSearch(),
                 ),
               ),
               const SizedBox(width: 10),
               FilledButton.icon(
-                onPressed: state.searching
-                    ? null
-                    : () => ref
-                        .read(videoSearchProvider.notifier)
-                        .search(_controller.text),
+                onPressed: state.searching ? null : _doSearch,
                 icon: state.searching
                     ? const SizedBox(
                         width: 14,
@@ -291,8 +321,52 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          // 首页三 Tab：推荐 / 历史 / 搜索结果。
+          Row(
+            children: [
+              _TabChip(
+                label: '推荐',
+                icon: Icons.auto_awesome_outlined,
+                selected: _tab == _HomeTab.recommend,
+                onTap: () => setState(() => _tab = _HomeTab.recommend),
+              ),
+              const SizedBox(width: 8),
+              _TabChip(
+                label: '观看历史',
+                icon: Icons.history_rounded,
+                selected: _tab == _HomeTab.history,
+                onTap: () => setState(() => _tab = _HomeTab.history),
+              ),
+              const SizedBox(width: 8),
+              _TabChip(
+                label: '搜索结果',
+                icon: Icons.search_rounded,
+                selected: _tab == _HomeTab.search,
+                onTap: () => setState(() => _tab = _HomeTab.search),
+              ),
+              const Spacer(),
+              if (_tab == _HomeTab.recommend)
+                IconButton(
+                  tooltip: '刷新推荐',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  onPressed: () => ref.invalidate(videoRecommendProvider),
+                ),
+              if (_tab == _HomeTab.history)
+                IconButton(
+                  tooltip: '清空历史',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  onPressed: () async {
+                    await AppDatabase.instance.clearVideoHistory();
+                    if (mounted) ref.invalidate(videoHistoryProvider);
+                  },
+                ),
+            ],
+          ),
           const SizedBox(height: 10),
-          if (state.searching)
+          if (_tab == _HomeTab.search && state.searching)
             Row(
               children: [
                 SizedBox(
@@ -309,19 +383,170 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
               ],
             ),
           Expanded(
-            child: state.groups.isEmpty
-                ? EmptyState(
-                    icon: Icons.smart_display_outlined,
-                    title: state.searching ? '正在聚合搜索…' : '搜索影片开始观看',
-                    subtitle: state.searching ? null : '支持多源聚合，同名影片自动归组',
-                  )
-                : _GroupGrid(
-                    groups: state.groups,
-                    onOpen: widget.onOpen,
-                  ),
+            child: switch (_tab) {
+              _HomeTab.recommend =>
+                _RecommendGrid(onOpen: widget.onOpen),
+              _HomeTab.history => _HistoryGrid(onOpen: widget.onOpen),
+              _HomeTab.search => state.groups.isEmpty
+                  ? EmptyState(
+                      icon: Icons.smart_display_outlined,
+                      title: state.searching
+                          ? '正在聚合搜索…'
+                          : '搜索影片开始观看',
+                      subtitle: state.searching
+                          ? null
+                          : '支持多源聚合，同名影片自动归组',
+                    )
+                  : _GroupGrid(
+                      groups: state.groups,
+                      onOpen: widget.onOpen,
+                    ),
+            },
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 首页 Tab 胶囊按钮。
+class _TabChip extends StatelessWidget {
+  const _TabChip({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ttColors(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? c.accentTint : c.surfaceAlt,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon,
+                size: 15, color: selected ? c.accent : c.muted),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? c.accent : c.muted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 推荐网格：从采集源最新集合加载。
+class _RecommendGrid extends ConsumerWidget {
+  const _RecommendGrid({required this.onOpen});
+
+  final void Function(VideoGroup) onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(videoRecommendProvider);
+    return async.when(
+      loading: () => const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(height: 14),
+            Text('正在加载推荐…', style: TextStyle(fontSize: 13)),
+          ],
+        ),
+      ),
+      error: (e, _) => Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.cloud_off_outlined, size: 40, color: Colors.grey),
+            const SizedBox(height: 12),
+            const Text('推荐加载失败', style: TextStyle(fontSize: 14)),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () => ref.invalidate(videoRecommendProvider),
+              child: const Text('重试'),
+            ),
+          ],
+        ),
+      ),
+      data: (groups) => groups.isEmpty
+          ? const EmptyState(
+              icon: Icons.auto_awesome_outlined,
+              title: '暂无推荐',
+              subtitle: '检查视频源是否启用后刷新重试',
+            )
+          : _GroupGrid(groups: groups, onOpen: onOpen),
+    );
+  }
+}
+
+/// 观看历史网格：本地记录，带进度条。
+class _HistoryGrid extends ConsumerWidget {
+  const _HistoryGrid({required this.onOpen});
+
+  final void Function(VideoGroup) onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(videoHistoryProvider);
+    return async.when(
+      loading: () => const Center(child: CircularProgressIndicator()),
+      error: (e, _) => const Center(child: Text('历史读取失败')),
+      data: (entries) => entries.isEmpty
+          ? const EmptyState(
+              icon: Icons.history_rounded,
+              title: '还没有观看记录',
+              subtitle: '播放过的影片会自动记录在这里',
+            )
+          : GridView.builder(
+              padding: const EdgeInsets.only(top: 6, bottom: 20),
+              gridDelegate:
+                  const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 190,
+                mainAxisSpacing: 14,
+                crossAxisSpacing: 14,
+                childAspectRatio: 0.62,
+              ),
+              itemCount: entries.length,
+              itemBuilder: (context, i) {
+                final e = entries[i];
+                return _HistoryCard(
+                  entry: e,
+                  onTap: () => onOpen(VideoGroup(
+                    key: e.mediaId,
+                    title: e.title,
+                    items: [e.toMediaItem()],
+                    year: e.year,
+                    category: e.category,
+                    cover: e.cover,
+                    remarks: e.remarks,
+                  )),
+                );
+              },
+            ),
     );
   }
 }
@@ -437,6 +662,98 @@ class _GroupCard extends StatelessWidget {
                 if (group.year.isNotEmpty) group.year,
                 if (group.category.isNotEmpty) group.category,
               ].join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: c.muted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// 历史卡片：复用封面样式，叠加进度条与"看到第几集"。
+class _HistoryCard extends StatelessWidget {
+  const _HistoryCard({required this.entry, required this.onTap});
+
+  final VideoHistoryEntry entry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final c = ttColors(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: CoverImage(
+                      source: entry.cover,
+                      radius: 12,
+                    ),
+                  ),
+                  // 底部观看进度条。
+                  if (entry.progress > 0)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: ClipRRect(
+                        borderRadius: const BorderRadius.vertical(
+                            bottom: Radius.circular(12)),
+                        child: LinearProgressIndicator(
+                          value: entry.progress / 100,
+                          minHeight: 3,
+                          backgroundColor: Colors.black54,
+                          color: const Color(0xFFF5513A),
+                        ),
+                      ),
+                    ),
+                  // "继续观看"角标。
+                  Positioned(
+                    left: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5513A),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: const Text(
+                        '继续观看',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              entry.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(fontSize: 13),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              [
+                if (entry.episodeTitle.isNotEmpty) entry.episodeTitle,
+                if (entry.progress > 0) '已看 ${entry.progress.round()}%',
+              ].where((s) => s.isNotEmpty).join(' · '),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11.5, color: c.muted),

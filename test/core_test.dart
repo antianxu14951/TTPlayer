@@ -138,6 +138,41 @@ void main() {
     });
   });
 
+  group('视频观看历史', () {
+    test('进度百分比与影片条目转换', () {
+      const e = VideoHistoryEntry(
+        mediaId: 'src:42',
+        title: '测试影片',
+        source: 'src',
+        rawId: '42',
+        cover: 'https://example.com/c.jpg',
+        episodeId: '42:0:3',
+        episodeTitle: '第4集',
+        positionMs: 30,
+        durationMs: 100,
+      );
+      expect(e.progress, 30.0);
+      final item = e.toMediaItem();
+      expect(item.id, 'src:42');
+      expect(item.source, 'src');
+      expect(item.rawId, '42');
+      expect(item.kind, MediaKind.video);
+    });
+
+    test('无时长时进度为 0，进度超界被截断', () {
+      const noDur = VideoHistoryEntry(
+        mediaId: 's:1', title: 't', source: 's', rawId: '1',
+        positionMs: 999,
+      );
+      expect(noDur.progress, 0.0);
+      const over = VideoHistoryEntry(
+        mediaId: 's:2', title: 't', source: 's', rawId: '2',
+        positionMs: 200, durationMs: 100,
+      );
+      expect(over.progress, 100.0);
+    });
+  });
+
   group('迷你 XPath / JSONPath', () {
     test('JSONPath 子集', () {
       final data = {

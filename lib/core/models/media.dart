@@ -224,6 +224,60 @@ class MediaProgress extends Equatable {
   List<Object?> get props => [kind, mediaId, episodeId, positionMs];
 }
 
+/// 视频观看历史条目（完整展示信息，便于首页"继续观看"直接出卡片）。
+class VideoHistoryEntry extends Equatable {
+  const VideoHistoryEntry({
+    required this.mediaId,
+    required this.title,
+    required this.source,
+    required this.rawId,
+    this.cover = '',
+    this.year = '',
+    this.category = '',
+    this.remarks = '',
+    this.episodeId = '',
+    this.episodeTitle = '',
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.updatedAt = 0,
+  });
+
+  final String mediaId;
+  final String title;
+  final String source;
+  final String rawId;
+  final String cover;
+  final String year;
+  final String category;
+  final String remarks;
+  final String episodeId;
+  final String episodeTitle;
+  final int positionMs;
+  final int durationMs;
+  final double updatedAt;
+
+  /// 观看进度百分比（0~100），无时长时返回 0。
+  double get progress => durationMs > 0
+      ? (positionMs / durationMs * 100).clamp(0.0, 100.0)
+      : 0.0;
+
+  /// 转成可点击的影片条目（复用搜索结果的 VideoGroup 展示）。
+  MediaItem toMediaItem() => MediaItem(
+        id: mediaId,
+        kind: MediaKind.video,
+        title: title,
+        source: source,
+        cover: cover,
+        year: year,
+        category: category,
+        remarks: remarks,
+        rawId: rawId,
+      );
+
+  @override
+  List<Object?> get props => [mediaId, episodeId, updatedAt];
+}
+
 /// 动漫收藏 / 视频收藏。
 class MediaFavorite extends Equatable {
   const MediaFavorite({
