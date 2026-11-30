@@ -10,7 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../../core/db/app_database.dart';
 import '../../core/models/media.dart';
-import '../../core/net/proxy_server.dart';
+import '../../core/net/http_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/video/grouping.dart';
 import '../../core/video/service.dart';
@@ -35,18 +35,26 @@ class _VideoViewState extends ConsumerState<VideoView> {
   Episode? _currentEpisode;
   String _stageHint = '';
 
-  /// 构造播放器并调优 libmpv 网络缓冲。
+  /// 构造播放器。
   ///
-  /// 复盘：media_kit 默认 protocolWhitelist 缺 `httpproxy`，ffmpeg 的
-  /// HLS demuxer 打开子资源时 avformat_open_input 直接失败，mpv 随即
-  /// 回退到内置 playlist 解析器，把每个分片当独立文件逐个播放——
-  /// 表现即「一段一段加载」、总时长只有一个分片长。
-  /// 修复：补全白名单 + 强制 demuxer=lavf，让 ffmpeg hls demuxer
-  /// 把整条流当连续媒体处理，配合拉大的预读/缓存参数平滑播放。
+  /// 【深度复盘 2026-12-01】此前多版修复均无效，根因有二：
+  /// 1. 之前用 mux.dev 测试流（多码率、68 个 10 秒分片、无加密）验证，
+  ///    与真实采集源（单变体 2180kbps、2812 个 2 秒分片、AES-128 加密）
+  ///    结构完全不同，得出的 hls-bitrate=836 在真实源上根本不存在该变体，
+  ///    导致 mpv 无法正确选流 —— 必须删除。
+  /// 2. 播放走本地代理层，实测 ffmpeg 同一真实源：直连 speed=8.65x，
+  ///    走代理仅 0.94x（下载速度卡在播放速度边缘，稍波动即缓冲不足）。
+  ///    代理层是吞吐瓶颈 —— 播放链路改为直连 + httpHeaders。
+  ///
+  /// 保留的 mpv 设置只做两件确定的事：
+  /// - protocolWhitelist 补 httpproxy（否则 ffmpeg hls demuxer 打不开子资源，
+  ///   mpv 回退到 playlist 解析器把分片当独立文件逐段播）；
+  /// - demuxer=lavf 强制走 ffmpeg 层，双保险绕开 mpv playlist 解析器。
+  /// 缓冲参数回归 mpv 默认：源站本身够快（8.65x），不需要人为堆 256MB/120 秒，
+  /// 过度缓冲反而拖慢起播、且在变体切换时行为异常。
   Player _createPlayer() {
     final p = Player(
       configuration: const PlayerConfiguration(
-        bufferSize: 256 * 1024 * 1024,
         protocolWhitelist: [
           'udp', 'rtp', 'tcp', 'tls', 'data', 'file',
           'http', 'https', 'crypto', 'httpproxy',
@@ -55,23 +63,13 @@ class _VideoViewState extends ConsumerState<VideoView> {
     );
     const props = <String, String>{
       'cache': 'yes',
-      // 预读 30 秒：网速波动时仍有充足余量，不再逐段加载。
-      'demuxer-readahead-secs': '30',
-      // 缓冲目标 120 秒：慢源站也能提前攒出长缓冲。
-      'cache-secs': '120',
-      // 播放中 seek 回退保留 64MB，回退条播不重新下载。
-      'demuxer-max-back-bytes': '64MiB',
-      // 慢站握手/响应超时放宽，避免分片请求被掐断。
-      'network-timeout': '15',
       // 强制 ffmpeg 层 demuxer（含 hls），绕开 mpv playlist 解析器。
       'demuxer': 'lavf',
-      // 关闭磁盘缓存：内存缓冲已足够，避免写盘 IO 与杀毒扫描拖慢缓冲。
+      // 关闭磁盘缓存：在线流无需写盘，避免 IO 与杀毒扫描拖慢缓冲。
       'cache-on-disk': 'no',
-      // HLS 多码率 master playlist：锁定单一低码率变体。
-      // 默认 mpv 会并发预下载全部变体（实测 6 路瓜分带宽），
-      // 源站慢时下载跟不上播放 → 播几段就卡死。锁定单流后下载速度
-      // 足以超过播放，实测缓冲攒到 134 秒、持续流畅。
-      'hls-bitrate': '836',
+      // 适度预读/缓冲：兼顾起播速度与网络抖动余量。
+      'demuxer-readahead-secs': '10',
+      'cache-secs': '30',
     };
     final native = p.platform;
     if (native is NativePlayer) {
@@ -120,9 +118,20 @@ class _VideoViewState extends ConsumerState<VideoView> {
       _currentEpisode = episode;
       _stageHint = '正在加载：${episode.title}';
     });
-    // 所有地址经本地代理补头 + m3u8 重写。
-    final url = proxyServer.proxyUrl(episode.url);
-    await _player.open(Media(url));
+    // 直连播放（绕开本地代理吞吐瓶颈，实测代理使 speed 从 8.65x 跌到 0.94x）。
+    // Media.httpHeaders 由 media_kit 转成 mpv 的 http-header-fields，
+    // 对整条 HLS 链（master/子清单/分片/key）生效；相对路径分片与 AES key
+    // 由 ffmpeg hls demuxer 自动解析，无需代理重写。
+    final headers = <String, String>{
+      'User-Agent': kUserAgent,
+    };
+    final uri = Uri.tryParse(episode.url);
+    if (uri != null && uri.host.isNotEmpty) {
+      headers['Referer'] = '${uri.scheme}://${uri.host}/';
+    }
+    // 合并 Episode 自带的头（若将来解析层补充了鉴权头）。
+    headers.addAll(episode.headers);
+    await _player.open(Media(episode.url, httpHeaders: headers));
     await _player.play();
     setState(() => _stageHint = '');
     // 续播进度读取。
