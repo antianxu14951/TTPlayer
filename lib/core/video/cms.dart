@@ -1,5 +1,7 @@
 /// Apple CMS V10 采集接口解析 —— 直译自 Python 版 core/video/cms.py。
 /// 纯函数：输入源站 JSON，输出统一 MediaItem / Episode，便于单测。
+import 'dart:convert';
+
 import 'package:html_unescape/html_unescape.dart';
 
 import '../models/media.dart';
@@ -38,6 +40,23 @@ int relevance(String query, String title) {
   return 0;
 }
 
+/// CMS 响应统一解码：大量采集站返回 Content-Type: text/html，
+/// dio 不会自动 JSON 解码，交付的是原始字符串 —— 这里兜底解一次。
+/// 解不了就原样返回（交由上层按 Map/List/String 分支处理）。
+Object? decodeCmsPayload(Object? payload) {
+  if (payload is String) {
+    final t = payload.trim();
+    if (t.startsWith('{') || t.startsWith('[')) {
+      try {
+        return jsonDecode(t);
+      } catch (_) {
+        return payload;
+      }
+    }
+  }
+  return payload;
+}
+
 /// 解析 CMS 搜索结果。兼容 list 为数组 / null / 单对象。
 List<MediaItem> parseSearchList(
   Object? payload,
@@ -45,6 +64,7 @@ List<MediaItem> parseSearchList(
   bool filterAdult = true,
   String query = '',
 }) {
+  payload = decodeCmsPayload(payload);
   if (payload is! Map) return [];
   var records = payload['list'];
   if (records is Map) records = [records];
@@ -149,6 +169,7 @@ List<Episode> pickBestLine(List<Episode> episodes) {
 /// 解析 CMS 详情接口返回，返回 (条目, 线路名, 推荐线路分集)。
 (MediaItem, List<String>, List<Episode>)? parseDetail(
     Object? payload, String sourceKey) {
+  payload = decodeCmsPayload(payload);
   var records = payload is Map ? payload['list'] : (payload is List ? payload : null);
   if (records is Map) records = [records];
   if (records is! List || records.isEmpty) return null;
@@ -221,6 +242,7 @@ List<Episode> parseDetailPageHtml(
 
 /// 从搜索响应读取总页数，容错 list: null，上限 50。
 int parsePagecount(Object? payload, [int defaultValue = 1]) {
+  payload = decodeCmsPayload(payload);
   if (payload is! Map) return defaultValue;
   final v = payload['pagecount'];
   final n = v is int ? v : int.tryParse(v?.toString() ?? '');

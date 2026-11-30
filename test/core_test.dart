@@ -47,6 +47,27 @@ void main() {
       expect(parsePagecount(payload), 3);
     });
 
+    test('text/html 交付的 JSON 字符串也能解析（dio 不自动解码）', () {
+      // 采集站常返回 Content-Type: text/html，dio 会以 String 交付，
+      // decodeCmsPayload 必须兜底解码，否则所有源都搜不到内容。
+      const raw =
+          '{"list":[{"vod_id":7,"vod_name":"庆余年","vod_year":"2019",'
+          '"vod_remarks":"完结","vod_play_url":"线路1\$第01集\$https://c.example.com/a.m3u8",'
+          '"vod_play_from":"线路1"}],"pagecount":1}';
+      final items = parseSearchList(
+        raw, 'src1', filterAdult: true, query: '庆余年');
+      expect(items, hasLength(1));
+      expect(items.first.rawId, '7');
+      // 详情接口同样适用。
+      final detail = parseDetail(raw, 'src1');
+      expect(detail, isNotNull);
+      expect(detail!.$1.rawId, '7');
+      expect(parsePagecount(raw), 1);
+      // 坏字符串不抛异常，返回空。
+      expect(parseSearchList('not-json', 'src1'), isEmpty);
+      expect(parseDetail('not-json', 'src1'), isNull);
+    });
+
     test('vod_play_url 分集与线路解析', () {
       final (lines, eps) = extractEpisodesFromPlayUrl(
         '第01集\$https://a.com/1.m3u8#第02集\$https://a.com/2.m3u8'
