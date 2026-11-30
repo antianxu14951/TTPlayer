@@ -18,14 +18,14 @@ import re
 # Current version — semantic versioning (major.minor.patch)
 # ---------------------------------------------------------------------------
 MAJOR = 2
-MINOR = 2
+MINOR = 3
 PATCH = 0
 
 # Codename, echoing the default "暖白晨光" theme so build and UI share a voice.
 CODENAME = "三合一"
 
 # ISO 8601 release date.
-RELEASE_DATE = "2026-11-29"
+RELEASE_DATE = "2026-11-30"
 
 VERSION = f"{MAJOR}.{MINOR}.{PATCH}"
 VERSION_TUPLE = (MAJOR, MINOR, PATCH)
@@ -70,9 +70,12 @@ RELEASES: tuple[dict[str, object], ...] = (
         "codename": CODENAME,
         "date": RELEASE_DATE,
         "notes": (
-            "视频与动漫界面精简为搜索态 / 观看态：默认只显示搜索框，选片后才出现播放器与播放条",
-            "新增返回搜索入口；后台多源结果返回时不再打断正在观看的内容",
-            "移除视频空图标轨道、动漫大红横幅与空侧栏等未使用的框架",
+            "修复视频与动漫始终黑屏无法播放：播放内核由 QWebEngineView + hls.js 换成 QMediaPlayer",
+            "根因是 PySide6 自带的 QtWebEngine 为开源编解码器构建，不支持 H.264/AAC，"
+            "hls.js 拿到分片后在创建 SourceBuffer 时即致命失败，JS 层无法绕过",
+            "新内核走 QtMultimedia 的 FFmpeg 后端，H.264 / AAC / HLS / AES-128 加密流均可直接解码",
+            "播放改为经本地代理转发，由代理补齐采集站校验的 User-Agent 与 Referer",
+            "移除 assets/js 下的播放器页面与内置 hls.js，安装包体积相应减小",
         ),
     },
     {

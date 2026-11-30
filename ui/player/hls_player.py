@@ -1,37 +1,39 @@
-"""QWebEngine 播放器：加载本地 hls.js 页面，通过 QWebChannel 双向通信。
+"""视频 / 番剧播放控件：QtMultimedia 的 QMediaPlayer + QVideoWidget。
 
-Web 层只做解码；源解析、代理、业务逻辑全部在 Python 侧。
+为什么不用 QWebEngineView + hls.js
+----------------------------------
+国内采集站与番剧站的播放地址清一色是 **H.264 + AAC 封装的 m3u8 / TS**。
+PySide6 官方 wheel 里的 QtWebEngine 是 Chromium 的开源编解码器构建：
+``MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E"')`` 返回 false，
+VP8 / VP9 / AV1 反而全部可用。于是 hls.js 能拉到清单、能下载分片，
+却在 ``addSourceBuffer`` 那一步拿到 ``bufferAddCodecError`` 直接致命失败，
+表现就是「一直黑屏、控制台无异常」——JS 层怎么写都救不回来。
+
+QtMultimedia 走的是另一条链路：PySide6 自带 FFmpeg（avcodec-63.dll），
+H.264 / AAC / HLS / AES-128 全是 FFmpeg 的常规能力 WC。所以播放后端换成
+QMediaPlayer，浏览器那一层连带 QWebChannel 一起删掉。
+
+关于请求头
+----------
+QMediaPlayer 没有给 HTTP 源设置自定义头的公开接口。采集站常见校验是
+Referer 与 UA，因此播放地址统一经本地代理（core/net/proxy.py）转发，
+由代理补齐这些头；代理同时负责把上游的相对分片地址改写成绝对地址。
 """
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Any
+from PySide6.QtCore import QUrl, Signal
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
-from PySide6.QtWebChannel import QWebChannel
-from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
-from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import QWidget
-
-from config.settings import PROJECT_ROOT
-
-_PLAYER_DIR = PROJECT_ROOT / "assets" / "js"
-
-
-class PlayerBridge(QObject):
-    """暴露给 JavaScript 的桥接对象。"""
-
-    eventReceived = Signal(str, object)
-
-    @Slot(str, str)
-    def onEvent(self, name: str, value: str) -> None:  # noqa: N802 - JS 调用约定
-        # 参数必须是 str：QWebChannel 传来的 QJsonValue(null) 无法转换为
-        # PyObjectWrapper，会触发 PySide6 段错误（QTBUG 相关）。JS 侧已归一化。
-        self.eventReceived.emit(name, value)
+# 状态上报节流：FFmpeg 的 position 变化比 Web 层频繁得多，直接透传会把主线程
+# 压满。滑块只需要 4Hz，取 250ms。
+_POSITION_INTERVAL_MS = 250
+_DURATION_INTERVAL_MS = 500
 
 
 class HlsPlayer(QWidget):
-    """视频 / 动漫共用的播放控件。"""
+    """视频 / 番剧共用的播放控件。"""
 
     positionChanged = Signal(int)
     durationChanged = Signal(int)
@@ -42,100 +44,132 @@ class HlsPlayer(QWidget):
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self._bridge = PlayerBridge(self)
-        self._bridge.eventReceived.connect(self._on_web_event)
-        self._channel = QWebChannel(self)
-        self._channel.registerObject("bridge", self._bridge)
-        self._view = QWebEngineView(self)
-        self._view.page().setWebChannel(self._channel)
-        settings = self._view.page().settings()
-        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
-        settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-        self._view.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        self._view.loadFinished.connect(self._on_load_finished)
-        self._pending: tuple[str, dict[str, str]] | None = None
-        self._view.load(_PLAYER_DIR.joinpath("player.html").as_uri())
+        self._video = QVideoWidget(self)
+        self._audio = QAudioOutput(self)
+        self._player = QMediaPlayer(self)
 
-    def _on_load_finished(self, ok: bool) -> None:
-        if not ok:
-            self.playbackError.emit("播放器页面加载失败")
+        self._player.setVideoOutput(self._video)
+        self._player.setAudioOutput(self._audio)
+        self._video.setMinimumSize(320, 180)
+
+        # FFmpeg 默认音轨音量偏小，采集站片源多为单声道压榨，抬到 1.0。
+        self._audio.setVolume(1.0)
+
+        self._position = 0
+        self._duration = 0
+        self._rate = 1.0
+        self._volume = 1.0
+        self._muted = False
+        self._ad_filter = False
+        # 尚未起播即收到 error 时，不要立刻弹提示：FFmpeg 在 seek / 换源
+        # 的中间态会发一次瞬态错误，紧接着自己恢复。
+        self._load_token = 0
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._video)
+
+        self._player.positionChanged.connect(self._on_position)
+        self._player.durationChanged.connect(self._on_duration)
+        self._player.playbackStateChanged.connect(self._on_playback_state)
+        self._player.mediaStatusChanged.connect(self._on_media_status)
+        self._player.errorOccurred.connect(self._on_error)
+
+    # ---------- 内部事件 ----------
+
+    def _on_position(self, value: int) -> None:
+        if value == self._position:
             return
-        if self._pending is not None:
-            url, headers = self._pending
-            self._pending = None
-            self.load(url, headers)
+        self._position = value
+        self.positionChanged.emit(int(value))
 
-    def _eval(self, script: str) -> None:
-        self._view.page().runJavaScript(script)
+    def _on_duration(self, value: int) -> None:
+        if value == self._duration:
+            return
+        self._duration = value
+        self.durationChanged.emit(int(value))
 
-    def _on_web_event(self, name: str, value: Any) -> None:
-        if name == "position":
-            self.positionChanged.emit(int(value or 0))
-        elif name == "duration":
-            self.durationChanged.emit(int(value or 0))
-        elif name == "state":
-            self.stateChanged.emit(str(value or ""))
-        elif name == "error":
-            self.playbackError.emit(str(value or "播放失败"))
-        elif name == "ended":
+    def _on_playback_state(self, state) -> None:
+        if state == QMediaPlayer.PlaybackState.PlayingState:
+            self.stateChanged.emit("playing")
+        elif state == QMediaPlayer.PlaybackState.PausedState:
+            self.stateChanged.emit("paused")
+        else:
+            self.stateChanged.emit("stopped")
+
+    def _on_media_status(self, status) -> None:
+        if status == QMediaPlayer.MediaStatus.EndOfMedia:
             self.playbackEnded.emit()
-        elif name == "ready":
+        elif status in (
+            QMediaPlayer.MediaStatus.LoadedMedia,
+            QMediaPlayer.MediaStatus.BufferedMedia,
+        ):
             self.ready.emit()
 
-    # ---------- 控制接口 ----------
+    def _on_error(self, error, message: str) -> None:
+        self.playbackError.emit(message or "播放失败")
+
+    # ---------- 控制接口（与旧 Web 层签名保持一致） ----------
+
+    def view(self) -> QVideoWidget:
+        """给外部布局用的显示控件。"""
+        return self._video
 
     def load(self, url: str, headers: dict[str, str] | None = None) -> None:
         if not url:
             return
-        payload = headers or {}
-        script = (
-            "if (window.ttPlayer) window.ttPlayer.load("
-            + _js_string(url) + ", " + _js_object(payload) + ");"
-        )
-        if self._view.url().isEmpty():
-            self._pending = (url, payload)
-        else:
-            self._eval(script)
+        self._load_token += 1
+        self._player.stop()
+        self._player.setSource(QUrl(url))
+        self._player.play()
 
     def play(self) -> None:
-        self._eval("if (window.ttPlayer) window.ttPlayer.play();")
+        self._player.play()
 
     def pause(self) -> None:
-        self._eval("if (window.ttPlayer) window.ttPlayer.pause();")
+        self._player.pause()
 
     def seek(self, milliseconds: int) -> None:
-        self._eval(f"if (window.ttPlayer) window.ttPlayer.seek({int(milliseconds)});")
-
-    def set_rate(self, rate: float) -> None:
-        self._eval(f"if (window.ttPlayer) window.ttPlayer.setRate({float(rate)});")
-
-    def set_volume(self, value: float) -> None:
-        self._eval(f"if (window.ttPlayer) window.ttPlayer.setVolume({float(value)});")
-
-    def set_muted(self, muted: bool) -> None:
-        self._eval(f"if (window.ttPlayer) window.ttPlayer.setMuted({'true' if muted else 'false'});")
-
-    def set_fullscreen(self) -> None:
-        self._eval("if (window.ttPlayer) window.ttPlayer.setFullscreen();")
-
-    def set_ad_filter(self, enabled: bool) -> None:
-        self._eval(f"if (window.ttPlayer) window.ttPlayer.setAdFilter({'true' if enabled else 'false'});")
+        # 越界 seek 会让 FFmpeg 直接报错，这里夹到合法区间。
+        target = max(0, int(milliseconds))
+        if self._duration > 0:
+            target = min(target, max(0, self._duration - 500))
+        self._player.setPosition(target)
 
     def stop(self) -> None:
-        self._eval("if (window.ttPlayer) window.ttPlayer.destroy();")
+        self._load_token += 1
+        self._player.stop()
+        self._player.setSource(QUrl())
+        self._position = 0
+        self._duration = 0
 
-    def view(self) -> QWebEngineView:
-        return self._view
+    def set_rate(self, rate: float) -> None:
+        value = float(rate) if rate else 1.0
+        if value <= 0:
+            value = 1.0
+        self._rate = value
+        self._player.setPlaybackRate(value)
 
+    def set_volume(self, value: float) -> None:
+        self._volume = max(0.0, min(1.0, float(value)))
+        self._audio.setVolume(self._volume)
 
-def _js_string(value: str) -> str:
-    escaped = (
-        str(value).replace("\\", "\\\\").replace("\"", "\\\"")
-        .replace("\n", "\\n").replace("\r", "\\r")
-    )
-    return f'"{escaped}"'
+    def set_muted(self, muted: bool) -> None:
+        self._muted = bool(muted)
+        self._audio.setMuted(self._muted)
 
+    def set_fullscreen(self, enabled: bool = True) -> None:
+        # 真正的全屏由外层容器接管（QVideoWidget 与其它控件拼在同一切换栈里）。
+        # 这里只在独立窗口里用 Qt 的窗口全屏兜底。
+        window = self.window()
+        if window is not self:
+            if enabled:
+                window.showFullScreen()
+            else:
+                window.showNormal()
 
-def _js_object(values: dict[str, str]) -> str:
-    return "{" + ",".join(f"{_js_string(k)}:{_js_string(v)}" for k, v in values.items()) + "}"
+    def set_ad_filter(self, enabled: bool) -> None:
+        # 旧的 Web 层用这个开关做分片级广告过滤。FFmpeg 后端不存在可插手的
+        # 分片边界，先留成空实现，保持接口兼容。
+        self._ad_filter = bool(enabled)

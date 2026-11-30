@@ -10,7 +10,7 @@
                 main.py / ui/ / core/ / config/ / i18n.py / version.py
                 app_version.txt
             …               PySide6、Python DLL 等运行时（升级不触碰）
-        sources/            音源脚本（打包脚本复制，用户可自行增删）
+        sources/            两级源目录：music/（LX 音源）、video/、anime/（打包脚本复制）
         runtime/node.exe    可选，随包附带时解析音源不依赖系统 Node
 
 升级模型（见 update.py）：
@@ -81,10 +81,6 @@ APP_DATAS.append(
     # LX 音源宿主脚本：core/lx_proc.py 通过 __file__ 定位。
     (os.path.join(ROOT, "core", "js", "lx_host.js"), os.path.join("app", "core", "js")),
 )
-# v2.0 播放器 Web 层：随精简包升级，hls.js 内置离线可用。
-for js_file in sorted((Path(ROOT) / "assets" / "js").glob("*")):
-    if js_file.is_file():
-        APP_DATAS.append((str(js_file), os.path.join("app", "assets", "js")))
 for source, _target in APP_DATAS:
     assert not str(source).lower().endswith((".db", ".db-wal", ".db-shm")), (
         "打包数据不得包含 SQLite 数据库文件"
