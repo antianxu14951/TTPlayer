@@ -1,5 +1,6 @@
 library;
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -42,7 +43,13 @@ Future<void> main() async {
   unawaited(bootstrapLxSources());
   unawaited(syncBundledVideoSources());
 
-  runApp(const ProviderScope(child: TTPlayerApp()));
+  // Windows 引擎的无障碍桥（accessibility_bridge.cc）有上游 bug：
+  // 语义节点脱离/重挂时会刷 "Failed to update ui::AXTree" 错误噪音。
+  // 桌面播放器无屏幕阅读器需求，在 Windows 上直接排除整棵语义树。
+  // 必须在最外层包住（含 TopBar / 背景层 / AnimatedSwitcher 切换的子树），
+  // 只包内容区时，顶栏与过渡期的节点脱离仍会触发报错。
+  final app = const ProviderScope(child: TTPlayerApp());
+  runApp(Platform.isWindows ? ExcludeSemantics(child: app) : app);
 }
 
 class TTPlayerApp extends ConsumerWidget {

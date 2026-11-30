@@ -806,6 +806,11 @@ class _ControlBar extends StatelessWidget {
                       ),
                       child: Slider(
                         value: v,
+                        // media_kit 音量范围是 0~100，Slider 默认上限 1.0，
+                        // 不设 max 会在 value=100 时抛
+                        // "Value 100.0 is not between 0.0 and 1.0"。
+                        min: 0,
+                        max: 100,
                         onChanged: (x) => player.setVolume(x),
                       ),
                     ),
