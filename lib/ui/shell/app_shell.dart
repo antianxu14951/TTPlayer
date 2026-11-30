@@ -1,5 +1,7 @@
 /// 三模式外壳：音乐 / 视频 / 动漫 顶部胶囊切换 + 逐页切换动画。
 library;
+import 'dart:io' show Platform;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -29,6 +31,16 @@ class ActiveModeController extends Notifier<String> {
 final activeModeProvider =
     NotifierProvider<ActiveModeController, String>(ActiveModeController.new);
 
+/// Windows 引擎的无障碍桥存在上游 bug（flutter/flutter#182444 等）：
+/// 语义节点脱离/重挂时序列化不完整，切换模式时刷
+/// "Failed to update ui::AXTree, error: Nodes left pending" 错误。
+/// 桌面播放器无屏幕阅读器需求，在 Windows 上直接关闭语义树，
+/// 从源头消除该噪音；其他平台保持语义不变。
+Widget _suppressWindowsSemantics({required Widget child}) {
+  if (!Platform.isWindows) return child;
+  return ExcludeSemantics(child: child);
+}
+
 class AppShell extends ConsumerStatefulWidget {
   const AppShell({super.key});
 
@@ -46,15 +58,17 @@ class _AppShellState extends ConsumerState<AppShell> {
           _TopBar(mode: mode),
           Expanded(
             // IndexedStack 保持三页状态（切回音乐不重置队列页）。
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              child: KeyedSubtree(
-                key: ValueKey(mode),
-                child: switch (mode) {
-                  'video' => const VideoView(),
-                  'anime' => const AnimeView(),
-                  _ => const MusicView(),
-                },
+            child: _suppressWindowsSemantics(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: KeyedSubtree(
+                  key: ValueKey(mode),
+                  child: switch (mode) {
+                    'video' => const VideoView(),
+                    'anime' => const AnimeView(),
+                    _ => const MusicView(),
+                  },
+                ),
               ),
             ),
           ),
