@@ -1,4 +1,4 @@
-"""Load every LX script in sources/ and report what each one offers."""
+"""Load every LX script in sources/music/ and report what each one offers."""
 from __future__ import annotations
 
 import sys
@@ -12,7 +12,7 @@ from core.lx_proc import LxProcess, find_node  # noqa: E402
 
 
 def main() -> int:
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "sources"
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "sources" / "music"
     files = sorted(folder.glob("*.js"))
     node = find_node()
     print(f"node = {node}")

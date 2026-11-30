@@ -11,6 +11,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+# config.settings 在导入时就解析 DATA_DIR / DB_LOCATION_FILE，所以必须在
+# 任何项目模块导入前设置隔离目录，否则会误用真实用户的数据库位置指针。
+_TMP_DIR = tempfile.mkdtemp(prefix="tt-schema-")
+os.environ["MUSICPLAYER_DATA_DIR"] = _TMP_DIR
+
 
 def main() -> int:
     from config.settings import close_db, get_db, load_config
@@ -18,8 +23,8 @@ def main() -> int:
     from core.media.models import MediaKind, MediaProgress, ProgressStatus
 
     assert SCHEMA_VERSION == 5
-    with tempfile.TemporaryDirectory() as tmp:
-        os.environ["MUSICPLAYER_DATA_DIR"] = tmp
+    try:
+        tmp = _TMP_DIR
         from config.settings import reload_db_location
         reload_db_location()
         db = get_db()
@@ -62,6 +67,8 @@ def main() -> int:
         print("five-table CRUD: OK")
         print("config keys:", len(load_config()))
         close_db()
+    finally:
+        shutil.rmtree(_TMP_DIR, ignore_errors=True)
     return 0
 
 

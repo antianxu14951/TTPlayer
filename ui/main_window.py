@@ -5,6 +5,7 @@ import time
 from functools import partial
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 from PySide6.QtCore import QEvent, QPoint, QSize, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPixmap, QShortcut
@@ -50,6 +51,7 @@ from core.metadata import build_track_from_file
 from core.media.models import Episode, MediaItem, MediaKind, MediaProgress, ProgressStatus
 from core.models import Track
 from core.player import MODE_LABELS, PlaybackMode, PlayerController
+from core.video.source_bundle import sync_video_source_bundles
 from ui.background import SUPPORTED_FORMATS, BackgroundLayer
 from ui.branding import (
     BRAND_NAME,
@@ -223,6 +225,8 @@ class MainWindow(QMainWindow):
         self._video_sources: list[dict[str, Any]] = []
         self._anime_rules: list[dict[str, Any]] = []
         self._media_items: dict[str, MediaItem] = {}
+        self._video_result_ids: list[str] = []
+        self._anime_result_ids: list[str] = []
         self._current_media: MediaItem | None = None
 
         self.setWindowTitle(f"{BRAND_NAME} {version_string()}")
@@ -277,7 +281,11 @@ class MainWindow(QMainWindow):
         set_background_active(ok, self)
 
     def _sync_bundled_sources(self) -> None:
-        """Mirror ``sources/`` into the installed list on a background thread.
+        """Mirror ``sources/music/`` into the installed list on a background thread.
+
+        The legacy flat ``sources/*.js`` layout is still scanned for upgraded
+        installations.
+
 
         Scripts are the only source of truth now, so this runs on every launch:
         new files get probed, edited ones re-probed, unchanged ones skipped.
@@ -759,6 +767,9 @@ class MainWindow(QMainWindow):
         self._video_service = VideoService(self)
         self._video_service.source_results.connect(self._on_video_results)
         self._video_service.source_failed.connect(self._on_video_failed)
+        self._video_service.search_finished.connect(self._on_video_search_done)
+        # sources/video/*.json 里的每个 URL 都是一个独立采集源。
+        sync_video_source_bundles()
         self._video_sources = [dict(s) for s in load_video_sources()]
 
     def _ensure_anime_service(self) -> None:
@@ -773,54 +784,122 @@ class MainWindow(QMainWindow):
         self._anime_rules = [dict(r) for r in load_anime_rules()]
 
     def _video_search(self, keyword: str) -> None:
-        if not self._video_sources:
-            self.video_view.show_results([])
-            return
         self._ensure_video_service()
-        config = load_config()
         assert self._video_service is not None
+        # 每次搜索都重读数据库：设置页变更无需重启即可生效。
+        sources: list[dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for source in load_video_sources():
+            if not source.get("enabled", True):
+                continue
+            url = str(source.get("url", "")).strip().rstrip("/?")
+            if not url or url in seen_urls:
+                continue
+            seen_urls.add(url)
+            sources.append(dict(source))
+        self._video_sources = sources
+        self.video_view.set_source_names({
+            str(s.get("id", "")): str(s.get("name", "")) for s in sources
+        })
+        self._video_result_ids.clear()
+        self.video_view.show_results([])
+        self.video_view.set_searching(keyword, len(sources))
+        if not sources:
+            self.video_view.set_search_done(0)
+            return
+        config = load_config()
         self._video_service.search(
-            keyword, self._video_sources,
+            keyword, sources,
             max_pages=int(config.get("video_search_max_pages", 5)),
             timeout_ms=int(config.get("video_source_timeout_ms", 10000)),
             filter_adult=bool(config.get("video_filter_adult", True)),
         )
+        try:
+            add_search_history("video", keyword)
+        except Exception:  # noqa: BLE001 - 历史记录失败不影响搜索
+            pass
 
     def _on_video_results(self, source_key: str, items: list[MediaItem]) -> None:
         for media in items:
             self._media_items[media.id] = media
-        self.video_view.show_results(list(self._media_items.values()))
+            if media.id not in self._video_result_ids:
+                self._video_result_ids.append(media.id)
+        self.video_view.show_results([
+            self._media_items[item_id] for item_id in self._video_result_ids
+            if item_id in self._media_items
+        ])
+
+    def _on_video_search_done(self, keyword: str, total: int) -> None:
+        self.video_view.set_search_done(total)
 
     def _on_video_failed(self, source_key: str, message: str) -> None:
-        pass  # 健康度已在服务内记录；源失败不打断其他源
+        # 健康度已在服务内记录；结果页顶部给出非阻塞提示，不打断其他源。
+        self.video_view.add_failed_source(source_key)
 
     def _video_select(self, media: MediaItem) -> None:
         if self._video_service is None:
+            self.video_view.show_notice("播放服务尚未就绪，请稍后重试")
             return
-        source = next((s for s in self._video_sources if s.get("id") == media.source), None)
+        source = next((s for s in self._video_sources if str(s.get("id", "")) == str(media.source)), None)
         if source is None:
+            self.video_view.show_notice("该来源已失效，请重新搜索")
             return
         detail = self._video_service.detail(source, media)
-        if detail is None:
-            self.video_view.show_episodes(media, [])
+        if detail is None or not detail[1]:
+            self.video_view.show_notice("该视频源没有返回可播放剧集，请换一个来源")
             return
         item, episodes = detail
         self._current_media = item
         self.video_view.show_episodes(item, episodes)
         self.video_view.track_title.setText(item.title)
-        self.video_view.track_subtitle.setText(item.source)
-        if episodes:
-            self._video_play_episode(episodes[0])
+        source_name = str(source.get("name", "")) or item.source
+        self.video_view.track_subtitle.setText(f"{source_name} · {len(episodes)} 集")
+        self._video_play_episode(episodes[0])
 
     def _video_play_episode(self, episode: Episode) -> None:
-        proxy_base = self._proxy_base()
-        url = (proxy_base + episode.url) if proxy_base else episode.url
+        target = str(episode.url or "").strip()
+        if not target:
+            self.video_view.show_notice("该集没有可用播放地址")
+            return
+        if not target.lower().startswith(("http://", "https://")):
+            source_url = ""
+            if self._current_media is not None:
+                source = next(
+                    (s for s in self._video_sources
+                     if str(s.get("id", "")) == str(self._current_media.source)),
+                    None,
+                )
+                source_url = str(source.get("url", "")) if source else ""
+            target = urljoin(source_url or "https://example.com/", target)
+        if urlparse(target).scheme not in ("http", "https"):
+            self.video_view.show_notice("播放地址无效")
+            return
+        url = self._proxy_url(target)
         self.video_view.play(url, episode.headers)
+        self._save_media_progress(target, episode)
+
+    def _proxy_url(self, target: str) -> str:
+        """代理地址必须包装成 ``/proxy?url=``；字符串拼接会得到无效 URL。"""
+        if not bool(load_config().get("proxy_enabled", True)):
+            return target
+        proxy = self._local_proxy()
+        return proxy.proxy_url(target) if proxy is not None else target
+
+    def _local_proxy(self) -> Any | None:
+        proxy = getattr(self, "_local_proxy_instance", None)
+        if proxy is None:
+            from core.net.proxy import LocalProxy
+
+            proxy = LocalProxy()
+            proxy.start()
+            self._local_proxy_instance = proxy
+        return proxy
 
     def _anime_search(self, keyword: str) -> None:
         if not self._anime_rules:
             self.anime_view.show_results([])
             return
+        self._anime_result_ids.clear()
         self._ensure_anime_service()
         assert self._anime_service is not None
         self._anime_service.search(keyword, self._anime_rules)
@@ -832,7 +911,12 @@ class MainWindow(QMainWindow):
     def _on_anime_results(self, rule_name: str, items: list[MediaItem]) -> None:
         for media in items:
             self._media_items[media.id] = media
-        self.anime_view.show_results([m for m in self._media_items.values() if m.kind == MediaKind.ANIME])
+            if media.id not in self._anime_result_ids:
+                self._anime_result_ids.append(media.id)
+        self.anime_view.show_results([
+            self._media_items[item_id] for item_id in self._anime_result_ids
+            if item_id in self._media_items
+        ])
 
     def _on_anime_failed(self, rule_name: str, message: str) -> None:
         pass
@@ -872,18 +956,6 @@ class MainWindow(QMainWindow):
             return page.resolve(url)
         finally:
             page.stop()
-
-    def _proxy_base(self) -> str:
-        if not bool(load_config().get("proxy_enabled", True)):
-            return ""
-        proxy = getattr(self, "_local_proxy", None)
-        if proxy is None:
-            from core.net.proxy import LocalProxy
-
-            proxy = LocalProxy()
-            proxy.start()
-            self._local_proxy = proxy
-        return proxy.base_url
 
     def _save_media_progress(self, url: str, episode: Episode) -> None:
         if self._current_media is None:
@@ -1839,7 +1911,7 @@ class MainWindow(QMainWindow):
                     service.close()
                 except Exception:  # noqa: BLE001
                     pass
-        proxy = getattr(self, "_local_proxy", None)
+        proxy = getattr(self, "_local_proxy_instance", None)
         if proxy is not None:
             try:
                 proxy.stop()

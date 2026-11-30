@@ -18,6 +18,7 @@ from config.settings import (
     load_anime_rules, load_config, load_video_sources, save_anime_rule,
     save_config, save_video_source, delete_anime_rule, delete_video_source,
 )
+from core.video.source_bundle import sync_video_source_bundles
 
 
 class MediaSettingsDialog(QDialog):
@@ -27,6 +28,7 @@ class MediaSettingsDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("视频与动漫设置")
         self.setMinimumSize(720, 520)
+        sync_video_source_bundles()
         self._video_sources = [dict(s) for s in load_video_sources()]
         self._anime_rules = [dict(r) for r in load_anime_rules()]
         self._config = dict(load_config())
@@ -76,6 +78,12 @@ class MediaSettingsDialog(QDialog):
         actions.addWidget(save)
         actions.addWidget(remove)
         form.addRow(actions)
+        note = QLabel(
+            "sources/video/*.json 订阅会自动导入；数组内每个 URL 都是一个独立源。\n"
+            "订阅源以文件为准，手动修改会在下次启动时被覆盖。"
+        )
+        note.setWordWrap(True)
+        form.addRow(note)
         layout.addWidget(form_host)
         self.video_list.itemClicked.connect(self._load_video)
         return page

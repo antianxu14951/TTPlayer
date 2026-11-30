@@ -14,7 +14,7 @@ from core.lx_source import build_source, get_store, load_sources  # noqa: E402
 
 
 def main() -> int:
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "sources"
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "sources" / "music"
     files = sorted(folder.glob("*.js"))
     if not files:
         print(f"目录里没有 .js 文件：{folder}")

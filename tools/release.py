@@ -7,14 +7,14 @@
 
 前置条件：
     1. dist/TT播放器/ 已由 快速打包.bat（或 PyInstaller）生成最新产物；
-    2. dist/TT播放器/sources 与 runtime 已就位（全包需要）；
+    2. dist/TT播放器/sources/{music,video,anime} 与 runtime 已就位（全包需要）；
     3. 本机 Git Credential Manager 存有 GitHub token（git credential fill）。
 
 资产策略（与 update.py 的下载逻辑严格对应）：
     * 精简包 TTPlayer-v{VERSION}-lite.zip：只含 _internal/app/**（业务源码 +
       app_version.txt）。引导器升级只下载这一个，体积 ≈ 100 KB 级。
-    * 全包   TTPlayer-v{VERSION}-full.zip：完整 dist（exe + _internal + sources
-      + runtime），供新用户首次安装；不含任何 .db 数据库。
+    * 全包   TTPlayer-v{VERSION}-full.zip：完整 dist（exe + _internal + 两级
+      sources/{music,video,anime} + runtime），供新用户首次安装；不含任何 .db 数据库。
 """
 from __future__ import annotations
 

@@ -856,8 +856,9 @@ class SearchPage(QWidget):
     def refresh_sources(self) -> None:
         """Re-read the installed-source list from SQLite.
 
-        The ``sources/`` folders are scanned at every app launch; newly dropped
-        files therefore become available on the next start. Every available
+        The ``sources/music/`` folders (and the legacy flat ``sources/``
+        layout) are scanned at every app launch; newly dropped files therefore
+        become available on the next start. Every available
         source is used on every search — there is deliberately no platform
         picker, because naming the platforms under the results is what gets a
         project like this into trouble.
@@ -881,7 +882,7 @@ class SearchPage(QWidget):
         The most common cause on a freshly installed machine is a missing Node
         runtime: scripts are probed in a Node sandbox at startup, so without it
         every script silently fails and the database stays empty even though
-        the ``sources/`` folder is full of valid scripts.
+        the ``sources/music/`` folder is full of valid scripts.
         """
         try:
             from core.lx_bootstrap import sources_folders, _script_files

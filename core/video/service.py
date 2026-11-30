@@ -35,7 +35,8 @@ class VideoService(QObject):
         self._session = make_session(timeout=10.0, retries=1)
         self._cache: dict[str, tuple[float, list[MediaItem]]] = {}
         self._cache_ttl = 60.0
-        self._executor = ThreadPoolExecutor(max_workers=6, thread_name_prefix="tt-video")
+        # 一份 LibreTV 订阅可展开几十个源；并发太小会让整轮搜索拖到分钟级。
+        self._executor = ThreadPoolExecutor(max_workers=16, thread_name_prefix="tt-video")
         self._generation = 0
 
     def close(self) -> None:
@@ -58,7 +59,8 @@ class VideoService(QObject):
             return
         self._generation += 1
         generation = self._generation
-        cache_key = f"{keyword}|{filter_adult}"
+        # 缓存键必须包含本次源集合：导入新订阅后不能命中旧结果（对齐 LibreTV）。
+        cache_key = self._cache_key(keyword, sources, filter_adult)
         cached = self._cache.get(cache_key)
         if cached and time.time() - cached[0] < self._cache_ttl:
             merged = self._dedupe(cached[1])
@@ -97,62 +99,96 @@ class VideoService(QObject):
             )
             future.add_done_callback(
                 lambda f, s=source: self._on_source_done(
-                    f, s, keyword, all_results, generation, counter, guard
+                    f, s, keyword, all_results, generation, counter, guard, cache_key
                 )
             )
 
     def _on_source_done(self, future: Any, source: dict[str, Any], keyword: str,
                         sink: list[MediaItem], generation: int,
-                        counter: dict[str, int], guard: Any) -> None:
+                        counter: dict[str, int], guard: Any, cache_key: str) -> None:
         source_key = str(source.get("id", ""))
+        stale = generation != self._generation
         try:
             items = future.result()
         except Exception as exc:  # noqa: BLE001 - 单源失败不影响其他源
-            self.source_failed.emit(source_key, str(exc))
-            state = HealthState.from_row(
-                source.get("health", 0), source.get("disabled_until", 0)
-            )
-            updated = record_failure(state)
-            source["health"] = updated.tier
-            source["failures"] = updated.failures
-            source["disabled_until"] = updated.disabled_until
+            if not stale:
+                self.source_failed.emit(source_key, str(exc))
+                state = HealthState.from_row(
+                    source.get("health", 0), source.get("disabled_until", 0)
+                )
+                updated = record_failure(state)
+                source["health"] = updated.tier
+                source["failures"] = updated.failures
+                source["disabled_until"] = updated.disabled_until
         else:
-            sink.extend(items)
-            self.source_results.emit(source_key, list(items))
-            self._cache[f"{keyword}|True"] = (time.time(), list(sink))
-            success = record_success(
-                HealthState.from_row(source.get("health", 0), source.get("disabled_until", 0))
-            )
-            source["health"] = success.tier
-            source["failures"] = success.failures
-            source["disabled_until"] = success.disabled_until
+            if not stale:
+                sink.extend(items)
+                self.source_results.emit(source_key, list(items))
+                success = record_success(
+                    HealthState.from_row(source.get("health", 0), source.get("disabled_until", 0))
+                )
+                source["health"] = success.tier
+                source["failures"] = success.failures
+                source["disabled_until"] = success.disabled_until
 
         with guard:
             counter["left"] -= 1
             left = counter["left"]
         if left == 0 and generation == self._generation:
+            # 只在整轮结束时写缓存，避免把「前几个源的部分结果」缓存下来。
+            self._cache[cache_key] = (time.time(), list(sink))
             self.search_finished.emit(keyword, len(sink))
+
+    @staticmethod
+    def _cache_key(keyword: str, sources: list[dict[str, Any]], filter_adult: bool) -> str:
+        urls = sorted(str(s.get("url", "")).rstrip("/") for s in sources)
+        return f"{keyword}|{int(filter_adult)}|" + "|".join(urls)
 
     def _search_one(self, source: dict[str, Any], keyword: str, max_pages: int,
                     timeout_ms: int, filter_adult: bool, generation: int) -> list[MediaItem]:
+        """单源搜索：先取首页读 pagecount，再并行抓剩余页。
+
+        整源受 ``timeout_ms`` 死线约束，单页失败只丢该页；与 LibreTV 的
+        ``searchSource`` 行为一致，慢源不会拖住已经返回结果的源。
+        """
         source_key = str(source.get("id", ""))
         deadline = time.time() + timeout_ms / 1000.0
-        items: list[MediaItem] = []
-        page = 1
-        while page <= max_pages and time.time() < deadline:
+
+        def fetch_page(page: int) -> Any:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                raise TimeoutError("源搜索超时")
             url = self._source_url(source, {
                 "ac": "videolist", "wd": keyword, "pg": str(page),
             })
-            payload = get_json(self._session, url, timeout=max(1.0, deadline - time.time()))
-            page_items = parse_search_list(
+            return get_json(self._session, url, timeout=max(0.1, remaining))
+
+        def parse(payload: Any) -> list[MediaItem]:
+            return parse_search_list(
                 payload, source_key, filter_adult=filter_adult, query=keyword
             )
-            items.extend(page_items)
-            if page == 1:
-                max_pages = min(max_pages, parse_pagecount(payload, 1))
-            if not page_items or generation != self._generation:
-                break
-            page += 1
+
+        # 首页失败 = 整源失败，交给 _on_source_done 记健康度；后续页失败才丢弃。
+        first = fetch_page(1)
+        items = parse(first)
+        if generation != self._generation:
+            return items
+        page_count = min(max_pages, max(1, parse_pagecount(first, 1)))
+        if page_count <= 1:
+            return items
+
+        # 页间并行：用独立的小池，避免占满外层源级线程池造成死锁。
+        pages = list(range(2, page_count + 1))
+        with ThreadPoolExecutor(max_workers=min(len(pages), 5),
+                                thread_name_prefix="tt-video-page") as pool:
+            futures = {pool.submit(fetch_page, page): page for page in pages}
+            for future in as_completed(futures, timeout=max(0.1, deadline - time.time())):
+                if generation != self._generation:
+                    break
+                try:
+                    items.extend(parse(future.result()))
+                except Exception:  # noqa: BLE001 - 丢掉失败的单页
+                    continue
         return items
 
     @staticmethod

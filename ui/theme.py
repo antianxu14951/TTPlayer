@@ -660,10 +660,84 @@ QSplitter#contentSplitter::handle:vertical:hover {
 #backButton:hover { background: @@TINT@@; color: @@ACCENT_DEEP@@; border-color: @@ACCENT@@; }
 #searchHeroTitle { color: @@TEXT@@; font-size: 28px; font-weight: 700; }
 #searchHeroHint { color: @@MUTED2@@; font-size: 13px; }
+#searchStatus { color: @@MUTED2@@; font-size: 12px; padding: 2px 6px; }
 #resultList {
-    background: @@SURFACE@@; border: 1px solid @@BORDER@@;
-    border-radius: 12px; padding: 4px;
+    background: transparent; border: none; padding: 0;
 }
+#resultList::item { background: transparent; border: none; padding: 0; }
+#resultHeader {
+    background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px;
+}
+#resultHeading { color: @@TEXT@@; font-size: 14px; font-weight: 700; }
+#resultSummary { color: @@MUTED2@@; font-size: 12px; }
+#resultFilter, #resultSort {
+    background: @@SURFACE_ALT@@; color: @@TEXT@@;
+    border: 1px solid @@BORDER@@; border-radius: 8px;
+    font-size: 11px; padding: 3px 8px; min-height: 24px;
+}
+#resultFailures { color: @@ACCENT_DEEP@@; font-size: 11px; padding: 2px 6px; }
+/* 视频搜索结果：LibreTV 风格聚合卡片 */
+#videoResultCard {
+    background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px;
+}
+#videoResultCard:hover { background: @@SURFACE_HOVER@@; border-color: @@ACCENT@@; }
+#resultCover {
+    background: @@TINT@@; color: @@ACCENT_DEEP@@;
+    border-radius: 8px; font-size: 30px; font-weight: 700;
+}
+#resultTitle { color: @@TEXT@@; font-size: 14px; font-weight: 700; }
+#resultSourceBadge {
+    background: @@TINT@@; color: @@ACCENT_DEEP@@;
+    border-radius: 6px; font-size: 11px; font-weight: 600; padding: 2px 6px;
+}
+#resultMeta { color: @@SECONDARY@@; font-size: 11px; }
+#resultDesc { color: @@MUTED2@@; font-size: 11px; }
+#resultRemarks { color: @@ACCENT_DEEP@@; font-size: 11px; font-weight: 600; }
+#resultSourceName { color: @@MUTED2@@; font-size: 11px; }
+#resultExpandButton, #resultMoreButton {
+    background: @@SURFACE_ALT@@; color: @@ACCENT_DEEP@@;
+    border: 1px solid @@BORDER@@; border-radius: 8px;
+    font-size: 11px; font-weight: 600; padding: 2px 10px; min-height: 24px;
+}
+#resultExpandButton:hover, #resultMoreButton:hover {
+    background: @@TINT@@; border-color: @@ACCENT@@;
+}
+#resultSources { background: transparent; border: none; }
+#resultSourceRow {
+    background: @@SURFACE_ALT@@; border: 1px solid @@BORDER@@; border-radius: 8px;
+}
+#resultRowName { color: @@TEXT@@; font-size: 11px; font-weight: 600; }
+#resultRowRemarks { color: @@MUTED2@@; font-size: 11px; }
+#sourcePlayButton {
+    background: @@ACCENT@@; color: @@ON_ACCENT@@;
+    border: none; border-radius: 6px; font-size: 11px; font-weight: 600;
+    padding: 2px 10px; min-height: 22px;
+}
+#sourcePlayButton:hover { background: @@ACCENT_HOVER@@; }
+
+/* ---------- 视频观看态：信息条 / 舞台 / 选集 / 控制条 ---------- */
+#videoWatchInfo { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px; }
+#videoWatchTitle { color: @@TEXT@@; font-size: 15px; font-weight: 700; }
+#videoWatchSubtitle { color: @@MUTED2@@; font-size: 11px; }
+#videoWatchBadge {
+    background: @@TINT@@; color: @@ACCENT_DEEP@@;
+    border-radius: 6px; font-size: 11px; font-weight: 600; padding: 3px 9px;
+}
+#videoStage { background: #000000; border-radius: 12px; }
+#videoStageHint {
+    background: #000000; color: @@MUTED2@@;
+    font-size: 13px; line-height: 180%;
+}
+#videoQueue { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px; }
+#queueCount { color: @@ACCENT_DEEP@@; font-size: 11px; font-weight: 600; }
+#queueHint { color: @@FAINT@@; font-size: 10px; }
+#videoSeek::groove:horizontal { height: 5px; background: @@BORDER_INPUT@@; border-radius: 3px; }
+#videoSeek::sub-page:horizontal { background: @@ACCENT@@; border-radius: 3px; }
+#videoSeek::handle:horizontal {
+    width: 10px; height: 10px; margin: -3px 0;
+    background: @@SURFACE@@; border: 2px solid @@ACCENT@@; border-radius: 7px;
+}
+#videoSeek::handle:horizontal:hover { border-color: @@ACCENT_HOVER@@; }
 #animeWatchBar { background: @@SURFACE@@; border: 1px solid @@BORDER@@; border-radius: 12px; }
 """
 
