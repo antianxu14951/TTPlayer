@@ -127,16 +127,25 @@ class SourceEntry {
 /// main_window._sync_bundled_sources → sync_video_source_bundles）。
 /// 返回 (added, removed, updated) 汇总。
 Future<(int, int, int)> syncBundledVideoSources() async {
+  // 两个起点都向上逐级找：① 当前工作目录（flutter run / 双击 exe 通常一致）
+  // ② exe 所在目录（快捷方式启动时工作目录可能指向别处）。
+  final roots = <Directory>[Directory.current];
+  final exeDir = File(Platform.resolvedExecutable).parent;
+  if (!roots.any((r) => r.path == exeDir.path)) roots.add(exeDir);
+
   Directory? dir;
-  for (var d = Directory.current;; d = d.parent) {
-    final candidate = Directory(
-        '${d.path}${Platform.pathSeparator}sources'
-        '${Platform.pathSeparator}video');
-    if (candidate.existsSync()) {
-      dir = candidate;
-      break;
+  for (final root in roots) {
+    for (var d = root;; d = d.parent) {
+      final candidate = Directory(
+          '${d.path}${Platform.pathSeparator}sources'
+          '${Platform.pathSeparator}video');
+      if (candidate.existsSync()) {
+        dir = candidate;
+        break;
+      }
+      if (d.path == d.parent.path) break;
     }
-    if (d.path == d.parent.path) break;
+    if (dir != null) break;
   }
   if (dir == null) return (0, 0, 0);
 
