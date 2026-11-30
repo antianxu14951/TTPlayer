@@ -11,6 +11,7 @@ import '../anime/anime_view.dart';
 import '../music/music_view.dart';
 import '../settings/settings_page.dart';
 import '../video/video_view.dart';
+import 'watch_bar.dart';
 
 /// 当前激活模式（music / video / anime）。
 class ActiveModeController extends Notifier<String> {
@@ -86,6 +87,7 @@ class _TopBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = ttColors(context);
+    final watch = ref.watch(watchBarProvider);
     return Container(
       height: 60,
       decoration: BoxDecoration(
@@ -99,6 +101,65 @@ class _TopBar extends ConsumerWidget {
           const SizedBox(width: 18),
           _ModeSwitcher(mode: mode),
           const Spacer(),
+          // 视频观看态：返回键 + 片名信息内嵌在标题栏，紧挨设置左侧。
+          if (watch != null) ...[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: '返回搜索',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.arrow_back, size: 20),
+                    onPressed: watch.onBack,
+                  ),
+                  const SizedBox(width: 4),
+                  SizedBox(
+                    width: 250,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          watch.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          watch.subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 11, color: c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: c.accentTint,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '${watch.episodeCount} 集',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFF5513A),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
           IconButton(
             tooltip: '设置',
             icon: const Icon(Icons.settings_outlined, size: 22),

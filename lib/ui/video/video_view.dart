@@ -15,6 +15,7 @@ import '../shell/background_layer.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/video/grouping.dart';
 import '../../core/video/service.dart';
+import '../shell/watch_bar.dart';
 import '../common/widgets.dart';
 
 String _formatMs(int ms) {
@@ -90,9 +91,32 @@ class _VideoViewState extends ConsumerState<VideoView> {
   );
 
   @override
+  void initState() {
+    super.initState();
+    _restoreVideoVolume();
+  }
+
+  /// 恢复上次保存的视频音量（media_kit 范围 0~100）。
+  Future<void> _restoreVideoVolume() async {
+    try {
+      final raw = await AppDatabase.instance.loadSettings();
+      final saved = raw['video_volume'];
+      final v = saved is num
+          ? saved.toDouble().clamp(0.0, 100.0)
+          : 100.0; // media_kit 默认音量
+      if (!mounted) return;
+      await _player.setVolume(v);
+    } catch (_) {
+      // 音量恢复失败不阻塞播放，保持 media_kit 默认。
+    }
+  }
+
+  @override
   void dispose() {
-    // 兜底：从观看态直接切走（未走 _backToSearch）时恢复背景层。
+    // 兜底：从观看态直接切走（未走 _backToSearch）时恢复背景层、
+    // 清空标题栏观看信息，避免残留返回键与片名。
     ref.read(backgroundHiddenProvider.notifier).state = false;
+    ref.read(watchBarProvider.notifier).state = null;
     _player.dispose();
     super.dispose();
   }
@@ -114,6 +138,19 @@ class _VideoViewState extends ConsumerState<VideoView> {
     });
     // 进入沉浸态：隐藏盖在 UI 顶层的背景装饰层，视频画面纯黑不透视。
     ref.read(backgroundHiddenProvider.notifier).state = true;
+    // 标题栏观看信息：返回键 + 片名/副标题 + 集数，替代原先独立信息条。
+    final item = detail.$1;
+    final subtitle = [
+      if (item.year.isNotEmpty) item.year,
+      if (item.category.isNotEmpty) item.category,
+      item.remarks,
+    ].where((s) => s.isNotEmpty).join(' · ');
+    ref.read(watchBarProvider.notifier).state = WatchBarInfo(
+      title: item.title,
+      subtitle: subtitle,
+      episodeCount: detail.$3.length,
+      onBack: _backToSearch,
+    );
     _playEpisode(detail.$3.first);
   }
 
@@ -165,8 +202,9 @@ class _VideoViewState extends ConsumerState<VideoView> {
       ));
     }
     setState(() => _inWatch = false);
-    // 退出沉浸态：恢复背景装饰层。
+    // 退出沉浸态：恢复背景装饰层、清空标题栏观看信息。
     ref.read(backgroundHiddenProvider.notifier).state = false;
+    ref.read(watchBarProvider.notifier).state = null;
   }
 
   @override
@@ -176,14 +214,12 @@ class _VideoViewState extends ConsumerState<VideoView> {
       child: _inWatch
           ? _WatchPage(
               key: ValueKey('watch_${_current?.id}'),
-              item: _current!,
               episodes: _episodes,
               current: _currentEpisode,
               player: _player,
               controller: _videoController,
               hint: _stageHint,
               onEpisode: _playEpisode,
-              onBack: _backToSearch,
             )
           : _SearchPage(key: ValueKey('search'), onOpen: _openGroup),
     );
@@ -419,24 +455,20 @@ class _GroupCard extends StatelessWidget {
 class _WatchPage extends StatefulWidget {
   const _WatchPage({
     super.key,
-    required this.item,
     required this.episodes,
     required this.current,
     required this.player,
     required this.controller,
     required this.hint,
     required this.onEpisode,
-    required this.onBack,
   });
 
-  final MediaItem item;
   final List<Episode> episodes;
   final Episode? current;
   final Player player;
   final VideoController controller;
   final String hint;
   final void Function(Episode) onEpisode;
-  final VoidCallback onBack;
 
   @override
   State<_WatchPage> createState() => _WatchPageState();
@@ -459,129 +491,58 @@ class _WatchPageState extends State<_WatchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final c = ttColors(context);
-    final theme = Theme.of(context);
-    return Column(
-      children: [
-        // 顶部信息条（导航用途；全屏时隐藏）。
-        if (!_fullscreen)
-          Container(
-            height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: c.border)),
-            ),
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: '返回搜索',
-                  icon: const Icon(Icons.arrow_back, size: 20),
-                  onPressed: widget.onBack,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        widget.item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontSize: 15),
-                      ),
-                      Text(
-                        [
-                          if (widget.item.year.isNotEmpty) widget.item.year,
-                          if (widget.item.category.isNotEmpty)
-                            widget.item.category,
-                          widget.item.remarks,
-                        ]
-                            .where((s) => s.isNotEmpty)
-                            .join(' · '),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: c.accentTint,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${widget.episodes.length} 集',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFFF5513A),
-                    ),
-                  ),
-                ),
-              ],
+    // 舞台：视频 + 内嵌控制层 + 选集抽屉。
+    // 顶部信息条已移入全局标题栏（设置按钮左侧），此处只保留视频舞台。
+    return Container(
+      color: Colors.black,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          RepaintBoundary(
+            child: Video(
+              controller: widget.controller,
+              // 自定义控制层：所有控制都嵌在视频画面内。
+              controls: (state) => _OverlayControls(
+                player: widget.player,
+                episodesOpen: _episodesOpen,
+                fullscreen: _fullscreen,
+                onToggleEpisodes: () =>
+                    setState(() => _episodesOpen = !_episodesOpen),
+                onToggleFullscreen: _toggleFullscreen,
+              ),
             ),
           ),
-        // 舞台：视频 + 内嵌控制层 + 选集抽屉。
-        Expanded(
-          child: Container(
-            color: Colors.black,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                RepaintBoundary(
-                  child: Video(
-                    controller: widget.controller,
-                    // 自定义控制层：所有控制都嵌在视频画面内。
-                    controls: (state) => _OverlayControls(
-                      player: widget.player,
-                      episodesOpen: _episodesOpen,
-                      fullscreen: _fullscreen,
-                      onToggleEpisodes: () => setState(
-                          () => _episodesOpen = !_episodesOpen),
-                      onToggleFullscreen: _toggleFullscreen,
-                    ),
-                  ),
+          if (widget.hint.isNotEmpty)
+            Center(
+              child: Container(
+                color: Colors.black54,
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  widget.hint,
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
                 ),
-                if (widget.hint.isNotEmpty)
-                  Center(
-                    child: Container(
-                      color: Colors.black54,
-                      padding: const EdgeInsets.all(20),
-                      child: Text(
-                        widget.hint,
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 15),
-                      ),
-                    ),
-                  ),
-                // 选集抽屉（视频内右侧滑出，深色底保证可读）。
-                AnimatedPositioned(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  right: _episodesOpen ? 0 : -280,
-                  top: 0,
-                  bottom: 0,
-                  width: 280,
-                  child: _EpisodeDrawer(
-                    episodes: widget.episodes,
-                    current: widget.current,
-                    onEpisode: (ep) {
-                      widget.onEpisode(ep);
-                      setState(() => _episodesOpen = false);
-                    },
-                    onClose: () => setState(() => _episodesOpen = false),
-                  ),
-                ),
-              ],
+              ),
+            ),
+          // 选集抽屉（视频内右侧滑出，深色底保证可读）。
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            right: _episodesOpen ? 0 : -280,
+            top: 0,
+            bottom: 0,
+            width: 280,
+            child: _EpisodeDrawer(
+              episodes: widget.episodes,
+              current: widget.current,
+              onEpisode: (ep) {
+                widget.onEpisode(ep);
+                setState(() => _episodesOpen = false);
+              },
+              onClose: () => setState(() => _episodesOpen = false),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -828,6 +789,11 @@ class _ControlBar extends StatelessWidget {
                         min: 0,
                         max: 100,
                         onChanged: (x) => player.setVolume(x),
+                        // 拖动结束才落库，避免 onChanged 每帧写 SQLite。
+                        onChangeEnd: (x) => unawaited(
+                          AppDatabase.instance
+                              .saveSetting('video_volume', x),
+                        ),
                       ),
                     ),
                   );
