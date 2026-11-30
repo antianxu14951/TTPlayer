@@ -35,12 +35,39 @@ class _VideoViewState extends ConsumerState<VideoView> {
   Episode? _currentEpisode;
   String _stageHint = '';
 
-  final Player _player = Player(
-    configuration: const PlayerConfiguration(
-      // 网络流走本地代理，加大缓冲链解卡顿。
-      bufferSize: 64 * 1024 * 1024,
-    ),
-  );
+  /// 构造播放器并调优 libmpv 网络缓冲。
+  ///
+  /// 复盘：libmpv 默认 `demuxer-readahead-secs=1`、`cache-secs=10`，
+  /// 在线流表现为「下载 1 秒、播 1 秒、卡一下」逐段加载。
+  /// bufferSize 只是缓冲池容量（demuxer-max-bytes），预读秒数才是闸门，
+  /// 必须显式拉大 readahead / cache-secs 才能整段连续播放。
+  Player _createPlayer() {
+    final p = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 256 * 1024 * 1024,
+      ),
+    );
+    const props = <String, String>{
+      'cache': 'yes',
+      // 预读 30 秒：网速波动时仍有充足余量，不再逐段加载。
+      'demuxer-readahead-secs': '30',
+      // 缓冲目标 120 秒：慢源站也能提前攒出长缓冲。
+      'cache-secs': '120',
+      // 播放中 seek 回退保留 64MB，回退条播不重新下载。
+      'demuxer-max-back-bytes': '64MiB',
+      // 慢站握手/响应超时放宽，避免分片请求被掐断。
+      'network-timeout': '15',
+    };
+    final native = p.platform;
+    if (native is NativePlayer) {
+      for (final e in props.entries) {
+        unawaited(native.setProperty(e.key, e.value));
+      }
+    }
+    return p;
+  }
+
+  late final Player _player = _createPlayer();
   late final VideoController _videoController = VideoController(
     _player,
     configuration: const VideoControllerConfiguration(
