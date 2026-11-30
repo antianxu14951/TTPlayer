@@ -11,6 +11,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/db/app_database.dart';
 import '../../core/models/media.dart';
 import '../../core/net/http_client.dart';
+import '../shell/background_layer.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/video/grouping.dart';
 import '../../core/video/service.dart';
@@ -90,6 +91,8 @@ class _VideoViewState extends ConsumerState<VideoView> {
 
   @override
   void dispose() {
+    // 兜底：从观看态直接切走（未走 _backToSearch）时恢复背景层。
+    ref.read(backgroundHiddenProvider.notifier).state = false;
     _player.dispose();
     super.dispose();
   }
@@ -109,6 +112,8 @@ class _VideoViewState extends ConsumerState<VideoView> {
       _current = detail.$1;
       _episodes = detail.$3;
     });
+    // 进入沉浸态：隐藏盖在 UI 顶层的背景装饰层，视频画面纯黑不透视。
+    ref.read(backgroundHiddenProvider.notifier).state = true;
     _playEpisode(detail.$3.first);
   }
 
@@ -160,6 +165,8 @@ class _VideoViewState extends ConsumerState<VideoView> {
       ));
     }
     setState(() => _inWatch = false);
+    // 退出沉浸态：恢复背景装饰层。
+    ref.read(backgroundHiddenProvider.notifier).state = false;
   }
 
   @override

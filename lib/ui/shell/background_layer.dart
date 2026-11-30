@@ -18,6 +18,11 @@ const double kBackgroundOpacity = 0.20;
 
 const _videoExtensions = {'.mp4', '.m4v', '.avi', '.mov', '.mkv', '.webm'};
 
+/// 沉浸态开关：视频播放时置 true，隐藏全窗背景装饰层。
+/// 背景层盖在 UI 最上层（20% 不透明），不隐藏会蒙在视频画面上，
+/// 造成「视频看起来是透明的、能看见后面背景图」的错觉。
+final backgroundHiddenProvider = StateProvider<bool>((ref) => false);
+
 class BackgroundLayer extends ConsumerStatefulWidget {
   const BackgroundLayer({super.key});
 
@@ -62,6 +67,12 @@ class _BackgroundLayerState extends ConsumerState<BackgroundLayer> {
 
   @override
   Widget build(BuildContext context) {
+    // 沉浸态（视频播放）：完全不渲染背景层，画面纯黑不透视；
+    // 同时回收壁纸播放器，避免后台无谓解码耗电。
+    if (ref.watch(backgroundHiddenProvider)) {
+      _teardownVideo();
+      return const SizedBox.shrink();
+    }
     final bgPath = ref.watch(
           settingsProvider.select((s) => s.value?.backgroundPath ?? ''),
         );
