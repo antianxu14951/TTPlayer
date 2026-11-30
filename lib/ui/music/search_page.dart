@@ -122,7 +122,13 @@ class _MusicSearchPageState extends ConsumerState<MusicSearchPage> {
     final theme = Theme.of(context);
     final c = ttColors(context);
 
-    return Padding(
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: const Text('聚合搜索', style: TextStyle(fontSize: 16)),
+        centerTitle: false,
+      ),
+      body: Padding(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -214,6 +220,7 @@ class _MusicSearchPageState extends ConsumerState<MusicSearchPage> {
               ),
             ),
         ],
+      ),
       ),
     );
   }

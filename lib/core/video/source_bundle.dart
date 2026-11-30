@@ -3,6 +3,7 @@
 /// 裸数组 / TVBox sites。
 library;
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
@@ -120,4 +121,43 @@ class SourceEntry {
   const SourceEntry({required this.name, required this.url});
   final String name;
   final String url;
+}
+
+/// 启动时扫描 sources/video/*.json 并同步进数据库（对应 Python 版
+/// main_window._sync_bundled_sources → sync_video_source_bundles）。
+/// 返回 (added, removed, updated) 汇总。
+Future<(int, int, int)> syncBundledVideoSources() async {
+  Directory? dir;
+  for (var d = Directory.current;; d = d.parent) {
+    final candidate = Directory(
+        '${d.path}${Platform.pathSeparator}sources'
+        '${Platform.pathSeparator}video');
+    if (candidate.existsSync()) {
+      dir = candidate;
+      break;
+    }
+    if (d.path == d.parent.path) break;
+  }
+  if (dir == null) return (0, 0, 0);
+
+  var added = 0;
+  var removed = 0;
+  var updated = 0;
+  final files = dir
+      .listSync()
+      .whereType<File>()
+      .where((f) => f.path.toLowerCase().endsWith('.json'))
+      .toList()
+    ..sort((a, b) => a.path.compareTo(b.path));
+  for (final f in files) {
+    try {
+      final r = await SourceBundle.sync(f.readAsStringSync());
+      added += r.$1;
+      removed += r.$2;
+      updated += r.$3;
+    } catch (_) {
+      // 单份订阅损坏不影响其余导入。
+    }
+  }
+  return (added, removed, updated);
 }

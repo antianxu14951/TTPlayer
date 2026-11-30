@@ -13,7 +13,9 @@ import 'core/music/lx_source.dart';
 import 'core/net/proxy_server.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/palette.dart';
+import 'core/video/source_bundle.dart';
 import 'ui/shell/app_shell.dart';
+import 'ui/shell/background_layer.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -34,9 +36,10 @@ Future<void> main() async {
   });
 
   await AppDatabase.initialize();
-  // 本地代理与 LX 音源脚本启动不阻塞 UI。
+  // 本地代理、LX 音源脚本、sources/video 采集源订阅均不阻塞 UI。
   unawaited(proxyServer.start());
   unawaited(bootstrapLxSources());
+  unawaited(syncBundledVideoSources());
 
   runApp(const ProviderScope(child: TTPlayerApp()));
 }
@@ -57,7 +60,7 @@ class TTPlayerApp extends ConsumerWidget {
         final base = Theme.of(context);
         return Theme(
           data: base.copyWith(extensions: [ttColorsFrom(palette)]),
-          child: child ?? const SizedBox.shrink(),
+          child: BackgroundHost(child: child),
         );
       },
       localizationsDelegates: const [
@@ -68,6 +71,24 @@ class TTPlayerApp extends ConsumerWidget {
       supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
       locale: const Locale('zh', 'CN'),
       home: const AppShell(),
+    );
+  }
+}
+
+/// 根级背景层：盖在全部 UI 之上（与 Python 版一致），鼠标事件穿透。
+class BackgroundHost extends StatelessWidget {
+  const BackgroundHost({super.key, required this.child});
+
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child ?? const SizedBox.shrink(),
+        const Positioned.fill(child: BackgroundLayer()),
+      ],
     );
   }
 }

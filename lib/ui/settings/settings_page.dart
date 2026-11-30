@@ -1,5 +1,6 @@
-/// 设置页：外观（四主题）/ 播放 / 聚合搜索 / 关于。
+/// 设置页：外观（四主题）/ 背景层 / 播放 / 聚合搜索 / 关于。
 library;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -35,6 +36,38 @@ class SettingsPage extends ConsumerWidget {
                   ),
                 ),
             ],
+          ),
+          const SizedBox(height: 24),
+          _SectionTitle('背景层'),
+          const SizedBox(height: 8),
+          ListTile(
+            leading: const Icon(Icons.wallpaper_rounded),
+            title: Text(
+              settings.backgroundPath.isEmpty
+                  ? '未设置背景（支持图片或视频，20% 透明度全窗铺陈）'
+                  : settings.backgroundPath,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13),
+            ),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: () => _pickBackground(context, ref),
+                  icon: const Icon(Icons.file_open_outlined, size: 18),
+                  label: const Text('选择文件'),
+                ),
+                if (settings.backgroundPath.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => ref
+                        .read(settingsProvider.notifier)
+                        .save((s) => s.copyWith(backgroundPath: '')),
+                    icon: const Icon(Icons.clear_outlined, size: 18),
+                    label: const Text('清除'),
+                  ),
+              ],
+            ),
           ),
           const SizedBox(height: 24),
           _SectionTitle('播放'),
@@ -124,6 +157,24 @@ class _SectionTitle extends StatelessWidget {
       title,
       style: theme.textTheme.headlineMedium?.copyWith(fontSize: 20),
     );
+  }
+}
+
+/// 选择背景素材（图片/视频），对应 Python 版背景层设置。
+Future<void> _pickBackground(BuildContext context, WidgetRef ref) async {
+  final result = await FilePicker.platform.pickFiles(
+    dialogTitle: '选择背景图片或视频',
+    type: FileType.custom,
+    allowedExtensions: const [
+      'png', 'jpg', 'jpeg', 'bmp', 'webp', 'gif',
+      'mp4', 'm4v', 'avi', 'mov', 'mkv', 'webm',
+    ],
+  );
+  final path = result?.files.single.path;
+  if (path != null && path.isNotEmpty) {
+    await ref
+        .read(settingsProvider.notifier)
+        .save((s) => s.copyWith(backgroundPath: path));
   }
 }
 

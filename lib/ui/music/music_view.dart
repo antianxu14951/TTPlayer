@@ -9,6 +9,7 @@ import '../../core/music/player_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../common/widgets.dart';
 import 'queue_panel.dart';
+import 'search_page.dart';
 
 String _formatDuration(int ms) {
   final s = (ms / 1000).round();
@@ -23,19 +24,7 @@ class MusicView extends ConsumerStatefulWidget {
 }
 
 class _MusicViewState extends ConsumerState<MusicView> {
-  @override
-  void initState() {
-    super.initState();
-    // 恢复上次播放会话（不自动播放）。
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final lib = ref.read(libraryProvider).value;
-      if (lib != null) {
-        await ref
-            .read(playerProvider.notifier)
-            .restoreSession(lib.tracks);
-      }
-    });
-  }
+  bool _restored = false;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +39,15 @@ class _MusicViewState extends ConsumerState<MusicView> {
         subtitle: e.toString(),
       ),
       data: (state) {
+        // 曲库就绪后再恢复上次播放会话（initState 时曲库可能还在加载）。
+        if (!_restored) {
+          _restored = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) async {
+            await ref
+                .read(playerProvider.notifier)
+                .restoreSession(state.tracks);
+          });
+        }
         final player = ref.watch(playerProvider);
         final tracks = state.tracksOf(state.selectedPlaylist);
         return Row(
@@ -60,12 +58,13 @@ class _MusicViewState extends ConsumerState<MusicView> {
             Expanded(
               child: Column(
                 children: [
+                  _SearchEntryBar(),
                   Expanded(
                     child: tracks.isEmpty
                         ? EmptyState(
                             icon: Icons.library_music_outlined,
                             title: '歌单还是空的',
-                            subtitle: '从搜索页添加歌曲，或把本地音乐导入曲库',
+                            subtitle: '从聚合搜索添加歌曲，或把本地音乐导入曲库',
                           )
                         : _TrackTable(tracks: tracks),
                   ),
@@ -76,6 +75,49 @@ class _MusicViewState extends ConsumerState<MusicView> {
           ],
         );
       },
+    );
+  }
+}
+
+/// 聚合搜索入口条（对应 Python 版聚合搜索页入口）。
+class _SearchEntryBar extends ConsumerWidget {
+  const _SearchEntryBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = ttColors(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        hoverColor: c.surfaceHover,
+        onTap: () {
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const MusicSearchPage()),
+          );
+        },
+        child: Container(
+          height: 42,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          decoration: BoxDecoration(
+            color: c.surfaceAlt,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.border),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.search_rounded, size: 18, color: c.muted),
+              const SizedBox(width: 10),
+              Text(
+                '聚合搜索：酷我 · 酷狗 · QQ · 网易云，LX 音源解析播放',
+                style: TextStyle(fontSize: 13, color: c.muted),
+              ),
+              const Spacer(),
+              Icon(Icons.arrow_forward_ios_rounded, size: 13, color: c.muted),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -241,7 +283,7 @@ class _TrackTable extends ConsumerWidget {
           index: i + 1,
           isCurrent: isCurrent,
           isPlaying: isCurrent && player.playing,
-          onTap: () => ref
+          onPlay: () => ref
               .read(playerProvider.notifier)
               .playTracks(tracks, startIndex: i, playlistId: 'default'),
         );
@@ -256,14 +298,14 @@ class _TrackRow extends ConsumerWidget {
     required this.index,
     required this.isCurrent,
     required this.isPlaying,
-    required this.onTap,
+    required this.onPlay,
   });
 
   final Track track;
   final int index;
   final bool isCurrent;
   final bool isPlaying;
-  final VoidCallback onTap;
+  final VoidCallback onPlay;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -329,7 +371,8 @@ class _TrackRow extends ConsumerWidget {
           ),
         ],
       ),
-      onTap: onTap,
+      // 双击播放，单击不触发（与 Python 版一致）。
+      onDoubleTap: onPlay,
     );
   }
 }

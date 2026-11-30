@@ -43,6 +43,9 @@ dependencies:
   cached_network_image: ^3.4.1
   marquee: ^2.2.3
 
+  # 背景图/视频选择
+  file_picker: ^8.3.7
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

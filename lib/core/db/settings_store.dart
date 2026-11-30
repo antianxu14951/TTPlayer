@@ -21,6 +21,7 @@ class AppSettings {
     this.searchLimitPerSource = 20,
     this.searchTimeoutSeconds = 15,
     this.animeRuleAutoUpdate = false,
+    this.backgroundPath = '',
   });
 
   factory AppSettings.fromMap(Map<String, Object?> raw) {
@@ -43,6 +44,7 @@ class AppSettings {
       searchLimitPerSource: asT(get('search_limit_per_source'), 20),
       searchTimeoutSeconds: asT(get('search_timeout_seconds'), 15),
       animeRuleAutoUpdate: asT(get('anime_rule_auto_update'), false),
+      backgroundPath: asT(get('background_image'), ''),
     );
   }
 
@@ -63,6 +65,9 @@ class AppSettings {
   final int searchTimeoutSeconds;
   final bool animeRuleAutoUpdate;
 
+  /// 背景层素材路径（图片/视频，与 Python 版 background_image 同键）。
+  final String backgroundPath;
+
   AppSettings copyWith({
     String? theme,
     String? activeMode,
@@ -79,6 +84,7 @@ class AppSettings {
     int? searchLimitPerSource,
     int? searchTimeoutSeconds,
     bool? animeRuleAutoUpdate,
+    String? backgroundPath,
   }) {
     return AppSettings(
       theme: theme ?? this.theme,
@@ -97,6 +103,7 @@ class AppSettings {
       searchLimitPerSource: searchLimitPerSource ?? this.searchLimitPerSource,
       searchTimeoutSeconds: searchTimeoutSeconds ?? this.searchTimeoutSeconds,
       animeRuleAutoUpdate: animeRuleAutoUpdate ?? this.animeRuleAutoUpdate,
+      backgroundPath: backgroundPath ?? this.backgroundPath,
     );
   }
 }
@@ -126,6 +133,7 @@ class SettingsController extends AsyncNotifier<AppSettings> {
     await db.saveSetting('player_speed', next.playerSpeed);
     await db.saveSetting('player_danmaku', next.playerDanmaku);
     await db.saveSetting('player_ad_filter', next.playerAdFilter);
+    await db.saveSetting('background_image', next.backgroundPath);
   }
 }
 

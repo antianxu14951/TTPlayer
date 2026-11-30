@@ -204,14 +204,16 @@ class HoverableTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.trailing,
-    required this.onTap,
+    this.onTap,
+    this.onDoubleTap,
   });
 
   final Widget leading;
   final Widget title;
   final Widget subtitle;
   final Widget trailing;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
+  final VoidCallback? onDoubleTap;
 
   @override
   Widget build(BuildContext context) {
@@ -225,6 +227,7 @@ class HoverableTile extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           hoverColor: c.surfaceHover,
           onTap: onTap,
+          onDoubleTap: onDoubleTap,
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
             child: Row(
