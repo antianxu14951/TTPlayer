@@ -101,7 +101,6 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                         track: track,
                         index: i,
                         isCurrent: isCurrent,
-                        isPlaying: isCurrent && player.playing,
                       );
                     },
                   ),
@@ -117,13 +116,11 @@ class _QueueRow extends ConsumerWidget {
     required this.track,
     required this.index,
     required this.isCurrent,
-    required this.isPlaying,
   });
 
   final Track track;
   final int index;
   final bool isCurrent;
-  final bool isPlaying;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -163,7 +160,6 @@ class _QueueRow extends ConsumerWidget {
                     style: TextStyle(
                       fontSize: 13,
                       color: isCurrent ? c.accent : null,
-                      fontWeight: isCurrent ? FontWeight.w600 : null,
                     ),
                   ),
                   const SizedBox(height: 2),
@@ -179,9 +175,10 @@ class _QueueRow extends ConsumerWidget {
             if (isCurrent)
               Padding(
                 padding: const EdgeInsets.only(left: 6),
-                child: Text(
-                  isPlaying ? '播放中' : '已暂停',
-                  style: TextStyle(fontSize: 11, color: c.accent),
+                child: Icon(
+                  Icons.play_arrow_rounded,
+                  size: 14,
+                  color: c.accent,
                 ),
               ),
             IconButton(

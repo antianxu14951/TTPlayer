@@ -53,6 +53,9 @@ class MusicSearchController extends Notifier<MusicSearchState> {
   @override
   MusicSearchState build() => const MusicSearchState();
 
+  /// 清空搜索状态，回到曲库视图。
+  void reset() => state = const MusicSearchState();
+
   Future<void> search(String keyword) async {
     if (keyword.trim().isEmpty) return;
     state = MusicSearchState(searching: true, keyword: keyword);
@@ -100,134 +103,8 @@ final musicSearchProvider =
     NotifierProvider<MusicSearchController, MusicSearchState>(
         MusicSearchController.new);
 
-class MusicSearchPage extends ConsumerStatefulWidget {
-  const MusicSearchPage({super.key});
-
-  @override
-  ConsumerState<MusicSearchPage> createState() => _MusicSearchPageState();
-}
-
-class _MusicSearchPageState extends ConsumerState<MusicSearchPage> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final state = ref.watch(musicSearchProvider);
-    final theme = Theme.of(context);
-    final c = ttColors(context);
-
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        title: const Text('聚合搜索', style: TextStyle(fontSize: 16)),
-        centerTitle: false,
-      ),
-      body: Padding(
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // 搜索框
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  decoration: const InputDecoration(
-                    hintText: '搜索歌曲 / 歌手（酷我 · 酷狗 · QQ · 网易云）',
-                    prefixIcon: Icon(Icons.search, size: 20),
-                  ),
-                  onSubmitted: (v) => ref
-                      .read(musicSearchProvider.notifier)
-                      .search(v),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: state.searching
-                    ? null
-                    : () => ref
-                        .read(musicSearchProvider.notifier)
-                        .search(_controller.text),
-                icon: state.searching
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.search, size: 18),
-                label: const Text('搜索'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          if (state.message.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(state.message,
-                  style: TextStyle(fontSize: 12.5, color: c.accent)),
-            ),
-          if (state.error.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text('搜索失败：${state.error}',
-                  style: TextStyle(fontSize: 12.5, color: c.accent)),
-            ),
-          Expanded(
-            child: state.searching
-                ? ListView.builder(
-                    itemCount: 8,
-                    itemBuilder: (_, __) => const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 6),
-                      child: SkeletonBlock(height: 56),
-                    ),
-                  )
-                : state.hits.isEmpty
-                    ? EmptyState(
-                        icon: Icons.search_outlined,
-                        title: '搜索一下',
-                        subtitle: '输入歌名或歌手，聚合四平台结果',
-                      )
-                    : ListView.builder(
-                        itemCount: state.hits.length,
-                        itemBuilder: (context, i) {
-                          final hit = state.hits[i];
-                          final key = '${hit.title}|${hit.artist}';
-                          final isResolving = state.resolving == key;
-                          return _HitRow(
-                            hit: hit,
-                            index: i,
-                            isResolving: isResolving,
-                            onPlay: () => ref
-                                .read(musicSearchProvider.notifier)
-                                .play(hit),
-                          );
-                        },
-                      ),
-          ),
-          if (state.hits.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                '共 ${state.hits.length} 条结果 · 「试听」经 LX 音源脚本解析播放地址并加入队列',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-        ],
-      ),
-      ),
-    );
-  }
-}
-
-class _HitRow extends ConsumerWidget {
-  const _HitRow({
+class SearchHitRow extends ConsumerWidget {
+  const SearchHitRow({
     required this.hit,
     required this.index,
     required this.isResolving,

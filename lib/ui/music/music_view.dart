@@ -29,6 +29,7 @@ class _MusicViewState extends ConsumerState<MusicView> {
   @override
   Widget build(BuildContext context) {
     final lib = ref.watch(libraryProvider);
+    final search = ref.watch(musicSearchProvider);
     final c = ttColors(context);
 
     return lib.when(
@@ -49,6 +50,7 @@ class _MusicViewState extends ConsumerState<MusicView> {
           });
         }
         final player = ref.watch(playerProvider);
+        final searching = search.keyword.isNotEmpty;
         final tracks = state.tracksOf(state.selectedPlaylist);
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -58,15 +60,17 @@ class _MusicViewState extends ConsumerState<MusicView> {
             Expanded(
               child: Column(
                 children: [
-                  _SearchEntryBar(),
+                  _SearchBar(searching: search.searching),
                   Expanded(
-                    child: tracks.isEmpty
-                        ? EmptyState(
-                            icon: Icons.library_music_outlined,
-                            title: '歌单还是空的',
-                            subtitle: '从聚合搜索添加歌曲，或把本地音乐导入曲库',
-                          )
-                        : _TrackTable(tracks: tracks),
+                    child: searching
+                        ? _SearchResults(search: search)
+                        : tracks.isEmpty
+                            ? EmptyState(
+                                icon: Icons.library_music_outlined,
+                                title: '歌单还是空的',
+                                subtitle: '在上方搜索歌曲，或把本地音乐导入曲库',
+                              )
+                            : _TrackTable(tracks: tracks),
                   ),
                   _PlayerBar(player: player, volume: player.volume),
                 ],
@@ -79,45 +83,154 @@ class _MusicViewState extends ConsumerState<MusicView> {
   }
 }
 
-/// 聚合搜索入口条（对应 Python 版聚合搜索页入口）。
-class _SearchEntryBar extends ConsumerWidget {
-  const _SearchEntryBar();
+/// 内联聚合搜索框：输入后敲回车即搜，结果直接替换下方列表，不跳转页面。
+class _SearchBar extends ConsumerStatefulWidget {
+  const _SearchBar({required this.searching});
+
+  final bool searching;
+
+  @override
+  ConsumerState<_SearchBar> createState() => _SearchBarState();
+}
+
+class _SearchBarState extends ConsumerState<_SearchBar> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit(String v) {
+    if (v.trim().isNotEmpty) {
+      ref.read(musicSearchProvider.notifier).search(v);
+    }
+  }
+
+  void _clear() {
+    _controller.clear();
+    ref.read(musicSearchProvider.notifier).reset();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ttColors(context);
+    final hasText = _controller.text.isNotEmpty;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      child: TextField(
+        controller: _controller,
+        textInputAction: TextInputAction.search,
+        onSubmitted: _submit,
+        onChanged: (_) => setState(() {}),
+        style: const TextStyle(fontSize: 13.5),
+        decoration: InputDecoration(
+          isDense: true,
+          hintText: '搜索歌曲 / 歌手，敲回车搜索',
+          hintStyle: TextStyle(fontSize: 13, color: c.muted),
+          prefixIcon: Icon(Icons.search_rounded, size: 19, color: c.muted),
+          suffixIcon: widget.searching
+              ? const Padding(
+                  padding: EdgeInsets.all(11),
+                  child: SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : (hasText
+                  ? IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.close_rounded, size: 17, color: c.muted),
+                      onPressed: _clear,
+                    )
+                  : null),
+          filled: true,
+          fillColor: c.surfaceAlt,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: c.border),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: c.border),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide(color: c.accent, width: 1.2),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 搜索结果列表（内嵌在音乐页主区域，不跳转页面）。
+class _SearchResults extends ConsumerWidget {
+  const _SearchResults({required this.search});
+
+  final MusicSearchState search;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = ttColors(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        hoverColor: c.surfaceHover,
-        onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(builder: (_) => const MusicSearchPage()),
-          );
-        },
-        child: Container(
-          height: 42,
-          padding: const EdgeInsets.symmetric(horizontal: 14),
-          decoration: BoxDecoration(
-            color: c.surfaceAlt,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: c.border),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.search_rounded, size: 18, color: c.muted),
-              const SizedBox(width: 10),
-              Text(
-                '聚合搜索：酷我 · 酷狗 · QQ · 网易云，LX 音源解析播放',
-                style: TextStyle(fontSize: 13, color: c.muted),
-              ),
-              const Spacer(),
-              Icon(Icons.arrow_forward_ios_rounded, size: 13, color: c.muted),
-            ],
+    final theme = Theme.of(context);
+
+    if (search.error.isNotEmpty) {
+      return EmptyState(
+        icon: Icons.wifi_off_rounded,
+        title: '搜索失败',
+        subtitle: search.error,
+      );
+    }
+    if (search.searching) {
+      return ListView.builder(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        itemCount: 8,
+        itemBuilder: (_, __) => const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: SkeletonBlock(height: 56),
+        ),
+      );
+    }
+    if (search.hits.isEmpty) {
+      return const EmptyState(
+        icon: Icons.search_off_rounded,
+        title: '没有找到相关歌曲',
+        subtitle: '换个关键词试试，或检查音源脚本是否可用',
+      );
+    }
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            itemCount: search.hits.length,
+            itemBuilder: (context, i) {
+              final hit = search.hits[i];
+              return SearchHitRow(
+                hit: hit,
+                index: i,
+                isResolving:
+                    search.resolving == '${hit.title}|${hit.artist}',
+                onPlay: () =>
+                    ref.read(musicSearchProvider.notifier).play(hit),
+              );
+            },
           ),
         ),
-      ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Text(
+            '共 ${search.hits.length} 条结果 · 点击播放经 LX 音源解析并加入队列',
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+        SizedBox(height: 4, child: Divider(height: 1, color: c.border)),
+      ],
     );
   }
 }
@@ -407,11 +520,11 @@ class _PlayerBar extends ConsumerWidget {
       ),
       child: Row(
         children: [
-          // 左：封面 + 标题
+          // 左：封面 + 曲目信息（定宽，保证中区真正居中）。
           CoverImage(source: track?.coverFile ?? '', width: 56, height: 56, radius: 12),
-          const SizedBox(width: 14),
-          Expanded(
-            flex: 3,
+          const SizedBox(width: 12),
+          SizedBox(
+            width: 190,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -422,7 +535,7 @@ class _PlayerBar extends ConsumerWidget {
                   overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.titleSmall,
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   track?.artist ?? '—',
                   maxLines: 1,
@@ -432,9 +545,8 @@ class _PlayerBar extends ConsumerWidget {
               ],
             ),
           ),
-          // 中：控制 + 进度
+          // 中：播放控制 + 进度（上下两行，整体居中）。
           Expanded(
-            flex: 5,
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -442,31 +554,14 @@ class _PlayerBar extends ConsumerWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
-                      tooltip: playbackModeLabel(player.mode),
-                      icon: Icon(
-                        switch (player.mode) {
-                          PlaybackMode.shuffle => Icons.shuffle_rounded,
-                          PlaybackMode.singleLoop => Icons.repeat_one_rounded,
-                          PlaybackMode.listLoop => Icons.repeat_rounded,
-                        },
-                        size: 20,
-                        color: c.muted,
-                      ),
-                      onPressed: () => ref
-                          .read(playerProvider.notifier)
-                          .setMode(PlaybackMode.values[
-                              (player.mode.index + 1) % 3]),
-                    ),
-                    const SizedBox(width: 6),
-                    IconButton(
                       tooltip: '上一曲',
                       icon: const Icon(Icons.skip_previous_rounded, size: 26),
                       onPressed: () =>
                           ref.read(playerProvider.notifier).playPrevious(),
                     ),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 10),
                     _PlayButton(playing: player.playing),
-                    const SizedBox(width: 6),
+                    const SizedBox(width: 10),
                     IconButton(
                       tooltip: '下一曲',
                       icon: const Icon(Icons.skip_next_rounded, size: 26),
@@ -476,41 +571,65 @@ class _PlayerBar extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 2),
-                Row(
-                  children: [
-                    Text(_formatDuration(player.positionMs),
-                        style: theme.textTheme.bodySmall),
-                    Expanded(
-                      child: SliderTheme(
-                        data: SliderTheme.of(context).copyWith(trackHeight: 3),
-                        child: Slider(
-                          value: progress.clamp(0.0, 1.0),
-                          onChanged: player.durationMs > 0
-                              ? (v) => ref
-                                  .read(playerProvider.notifier)
-                                  .seek((v * player.durationMs).round())
-                              : null,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Row(
+                    children: [
+                      Text(_formatDuration(player.positionMs),
+                          style: theme.textTheme.bodySmall),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(context)
+                              .copyWith(trackHeight: 3),
+                          child: Slider(
+                            value: progress.clamp(0.0, 1.0),
+                            onChanged: player.durationMs > 0
+                                ? (v) => ref
+                                    .read(playerProvider.notifier)
+                                    .seek((v * player.durationMs).round())
+                                : null,
+                          ),
                         ),
                       ),
-                    ),
-                    Text(_formatDuration(player.durationMs),
-                        style: theme.textTheme.bodySmall),
-                  ],
+                      Text(_formatDuration(player.durationMs),
+                          style: theme.textTheme.bodySmall),
+                    ],
+                  ),
                 ),
               ],
             ),
           ),
-          // 右：音量 + 队列
+          // 右：模式 / 音量 / 队列，工具区等距对齐。
           SizedBox(
-            width: 150,
+            width: 186,
             child: Row(
               children: [
+                IconButton(
+                  tooltip: playbackModeLabel(player.mode),
+                  icon: Icon(
+                    switch (player.mode) {
+                      PlaybackMode.shuffle => Icons.shuffle_rounded,
+                      PlaybackMode.singleLoop => Icons.repeat_one_rounded,
+                      PlaybackMode.listLoop => Icons.repeat_rounded,
+                    },
+                    size: 20,
+                    color: c.muted,
+                  ),
+                  onPressed: () => ref
+                      .read(playerProvider.notifier)
+                      .setMode(PlaybackMode
+                          .values[(player.mode.index + 1) % 3]),
+                ),
                 Icon(Icons.volume_down_rounded, size: 18, color: c.muted),
                 Expanded(
-                  child: Slider(
-                    value: volume.clamp(0.0, 1.0),
-                    onChanged: (v) =>
-                        ref.read(playerProvider.notifier).setVolume(v),
+                  child: SliderTheme(
+                    data:
+                        SliderTheme.of(context).copyWith(trackHeight: 3),
+                    child: Slider(
+                      value: volume.clamp(0.0, 1.0),
+                      onChanged: (v) =>
+                          ref.read(playerProvider.notifier).setVolume(v),
+                    ),
                   ),
                 ),
                 _QueueButton(count: player.queue.length),
