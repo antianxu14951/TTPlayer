@@ -28,8 +28,9 @@ dist/
 # Scripts excluded per requirement
 *.bat
 
-# Music source scripts (third-party .js, excluded per requirement)
-sources/
+# Media source scripts (third-party .js, excluded per requirement).
+# sources/ keeps two levels: music/, video/, anime/ (tracked via .gitkeep).
+sources/**/*.js
 
 # OS / editor
 .DS_Store

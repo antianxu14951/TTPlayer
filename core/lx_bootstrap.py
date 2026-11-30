@@ -1,17 +1,23 @@
 """Keep installed LX sources in sync with every ``sources`` folder.
 
 The player no longer exposes any source configuration: the scripts under
-``sources/`` *are* the source list. On **every launch** every candidate folder
-is scanned and compared with what is registered in SQLite, so a new script is
-picked up, an edited one is re-probed, a failed one gets another chance, and a
-deleted one disappears - without the user managing anything.
+``sources/music/`` *are* the source list. On **every launch** every candidate
+folder is scanned and compared with what is registered in SQLite, so a new
+script is picked up, an edited one is re-probed, a failed one gets another
+chance, and a deleted one disappears - without the user managing anything.
+
+``sources/`` now has two levels: ``music/``, ``video/`` and ``anime/``. Only
+the music category holds LX source scripts; the flat ``sources/*.js`` layout
+from older releases is still scanned so existing installations keep working
+after an upgrade.
 
 Only scripts that are not already installed from unchanged content are
 executed in the Node sandbox: a normal launch with no edits stays down to a
 few milliseconds of file reads. A script that failed a previous launch is
 deliberately retried on each new launch (Node may have become available, or a
 dependency may have been fixed since), which is what makes dropping a new
-file into ``sources/`` reliably take effect.
+file into ``sources/music/`` (or the legacy ``sources/`` root) reliably takes
+effect.
 """
 from __future__ import annotations
 
@@ -59,6 +65,17 @@ def _save_index(index: dict[str, dict[str, Any]]) -> None:
             pass
 
 
+def _script_folders(base: Path) -> list[Path]:
+    """LX script folders under a ``sources`` base, newest layout first.
+
+    Only the music category is an LX source folder. Video/anime categories are
+    reserved for their own configuration assets and must never be probed as
+    music sources. The legacy flat folder stays as the last fallback so an
+    upgraded installation does not silently drop scripts the user already has.
+    """
+    return [base / "music", base]
+
+
 def _candidate_folders() -> list[Path]:
     """Every location a user might reasonably keep source scripts, in priority order.
 
@@ -67,15 +84,23 @@ def _candidate_folders() -> list[Path]:
     * source checkouts: the project root next to the code;
     * the working directory, for portable/CLI launches;
     * the per-user data directory, so scripts survive an app reinstall/upgrade.
+
+    Each base contributes its ``music/`` child first and the flat legacy folder
+    second; duplicates are removed by :func:`sources_folders`.
     """
     candidates: list[Path] = []
+    bases: list[Path] = []
     if getattr(sys, "frozen", False):
-        candidates.append(Path(sys.executable).resolve().parent / "sources")
-        candidates.append(Path(getattr(sys, "_MEIPASS", ".") or ".") / "sources")
+        bases.append(Path(sys.executable).resolve().parent / "sources")
+        bases.append(Path(getattr(sys, "_MEIPASS", ".") or ".") / "sources")
     root = Path(__file__).resolve().parent.parent
-    candidates.append(root / "sources")
-    candidates.append(Path.cwd() / "sources")
-    candidates.append(Path(DATA_DIR) / "sources")
+    bases.extend((
+        root / "sources",
+        Path.cwd() / "sources",
+        Path(DATA_DIR) / "sources",
+    ))
+    for base in bases:
+        candidates.extend(_script_folders(base))
     return candidates
 
 
