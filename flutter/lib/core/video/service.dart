@@ -1,0 +1,227 @@
+/// 视频多源并发搜索服务 —— 对应 core/video/service.py。
+/// 源级并发（Future.wait）+ 单源死线 + 增量刷新 + 健康度上报。
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../db/app_database.dart';
+import '../db/settings_store.dart';
+import '../models/media.dart';
+import '../net/http_client.dart';
+import 'cms.dart';
+import 'grouping.dart';
+
+class VideoSearchState {
+  const VideoSearchState({
+    this.groups = const [],
+    this.totalSources = 0,
+    this.doneSources = 0,
+    this.searching = false,
+    this.keyword = '',
+    this.error = '',
+  });
+
+  final List<VideoGroup> groups;
+  final int totalSources;
+  final int doneSources;
+  final bool searching;
+  final String keyword;
+  final String error;
+
+  bool get isEmpty => !searching && groups.isEmpty && error.isEmpty;
+
+  VideoSearchState copyWith({
+    List<VideoGroup>? groups,
+    int? totalSources,
+    int? doneSources,
+    bool? searching,
+    String? keyword,
+    String? error,
+  }) {
+    return VideoSearchState(
+      groups: groups ?? this.groups,
+      totalSources: totalSources ?? this.totalSources,
+      doneSources: doneSources ?? this.doneSources,
+      searching: searching ?? this.searching,
+      keyword: keyword ?? this.keyword,
+      error: error ?? this.error,
+    );
+  }
+}
+
+class VideoSearchController extends Notifier<VideoSearchState> {
+  final Map<String, List<MediaItem>> _bySource = {};
+  List<VideoSource> _sources = [];
+  Timer? _refreshDebounce;
+  String _keyword = '';
+  bool _filterAdult = true;
+  int _generation = 0;
+
+  @override
+  VideoSearchState build() => const VideoSearchState();
+
+  Future<void> search(String keyword, {bool filterAdult = true}) async {
+    if (keyword.trim().isEmpty) return;
+    final db = AppDatabase.instance;
+    final settings = ref.read(settingsProvider).value;
+    final timeoutMs = settings?.videoSourceTimeoutMs ?? 10000;
+    final maxPages = settings?.videoSearchMaxPages ?? 5;
+    _keyword = keyword;
+    _filterAdult = filterAdult;
+    _generation++;
+    final gen = _generation;
+
+    await db.addSearchHistory(MediaKind.video, keyword);
+    final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
+    _sources = (await db.loadVideoSources())
+        .where((s) =>
+            s.enabled &&
+            !(s.isAdult && filterAdult) &&
+            (s.disabledUntil < now))
+        .toList();
+
+    _bySource.clear();
+    state = VideoSearchState(
+      totalSources: _sources.length,
+      searching: true,
+      keyword: keyword,
+    );
+
+    // 源级并发：每源独立死线，慢源不拖住整轮。
+    await Future.wait(
+      _sources.map((s) => _searchOne(s, keyword, timeoutMs, maxPages, gen)),
+    );
+
+    if (gen != _generation) return;
+    state = VideoSearchState(
+      groups: _aggregate(),
+      totalSources: _sources.length,
+      doneSources: _sources.length,
+      searching: false,
+      keyword: keyword,
+    );
+  }
+
+  Future<void> _searchOne(VideoSource source, String keyword, int timeoutMs,
+      int maxPages, int gen) async {
+    try {
+      final resp = await http
+          .get(_cmsUrl(source.url, keyword, 1))
+          .timeout(Duration(milliseconds: timeoutMs));
+      if (gen != _generation) return;
+      final items = parseSearchList(
+        resp.data,
+        source.id,
+        filterAdult: _filterAdult,
+        query: keyword,
+      );
+      if (items.isEmpty) return;
+
+      // 首页成功后读 pagecount 并并行抓剩余页。
+      final pagecount = parsePagecount(resp.data).clamp(1, maxPages);
+      if (pagecount > 1) {
+        await Future.wait([
+          for (var pg = 2; pg <= pagecount; pg++)
+            _fetchPage(source, keyword, pg, timeoutMs, gen),
+        ]);
+      }
+
+      if (gen != _generation) return;
+      _bySource[source.id] = items;
+      await AppDatabase.instance.reportSourceSuccess(source.id);
+      _scheduleRefresh(gen);
+    } on DioException {
+      _markFailure(source, gen);
+    } catch (_) {
+      _markFailure(source, gen);
+    }
+  }
+
+  Future<void> _fetchPage(VideoSource source, String keyword, int page,
+      int timeoutMs, int gen) async {
+    try {
+      final resp = await http
+          .get(_cmsUrl(source.url, keyword, page))
+          .timeout(Duration(milliseconds: timeoutMs));
+      final items = parseSearchList(
+        resp.data,
+        source.id,
+        filterAdult: _filterAdult,
+        query: keyword,
+      );
+      if (gen == _generation && items.isNotEmpty) {
+        final list = _bySource.putIfAbsent(source.id, () => []);
+        list.addAll(items);
+      }
+    } catch (_) {
+      // 后续页失败只丢页，不影响整源。
+    }
+  }
+
+  String _cmsUrl(String base, String keyword, int page) {
+    final sep = base.contains('?') ? '&' : '?';
+    return '$base${sep}ac=videolist'
+        '&wd=${Uri.encodeComponent(keyword)}&pg=$page';
+  }
+
+  Future<void> _markFailure(VideoSource source, int gen) async {
+    if (gen != _generation) return;
+    final failures = source.failures + 1;
+    // 健康度阶梯：3 次停 30min → 6 次停 24h → 9 次长期停用。
+    final nowMs = DateTime.now().millisecondsSinceEpoch.toDouble();
+    double until = 0;
+    if (failures >= 9) {
+      until = 1e12;
+    } else if (failures >= 6) {
+      until = nowMs + const Duration(hours: 24).inMilliseconds;
+    } else if (failures >= 3) {
+      until = nowMs + const Duration(minutes: 30).inMilliseconds;
+    }
+    await AppDatabase.instance
+        .reportSourceFailure(source.id, failures, disabledUntil: until);
+    _scheduleRefresh(gen);
+  }
+
+  /// 250ms 防抖增量刷新：新源到达时卡片原地更新，不整页重建。
+  void _scheduleRefresh(int gen) {
+    _refreshDebounce?.cancel();
+    _refreshDebounce = Timer(const Duration(milliseconds: 250), () {
+      final s = state;
+      if (gen != _generation || !s.searching) return;
+      state = s.copyWith(groups: _aggregate());
+    });
+  }
+
+  List<VideoGroup> _aggregate() {
+    final all = <MediaItem>[];
+    _bySource.forEach((_, items) => all.addAll(items));
+    return aggregateResults(all, keyword: _keyword);
+  }
+
+  /// 详情接口：返回 (条目, 线路名列表, 推荐线路分集)；HTML 兜底解析。
+  Future<(MediaItem, List<String>, List<Episode>)?> fetchDetail(
+      MediaItem item) async {
+    final source =
+        _sources.cast<VideoSource?>().firstWhere((s) => s!.id == item.source,
+            orElse: () => null);
+    if (source == null) return null;
+    try {
+      final sep = source.url.contains('?') ? '&' : '?';
+      final endpoint =
+          '${source.url}${sep}ac=videolist&ids=${Uri.encodeComponent(item.rawId)}';
+      final resp = await http.get(endpoint);
+      final detail = parseDetail(resp.data, source.id);
+      if (detail != null) return detail;
+      // vod_play_url 为空 → 抓详情页 HTML。
+      final page = await http.get(source.detail.isEmpty ? source.url : source.detail);
+      final eps = parseDetailPageHtml(page.data.toString(), endpoint, item.id);
+      if (eps.isNotEmpty) return (item, <String>['详情页'], eps);
+    } catch (_) {}
+    return null;
+  }
+}
+
+final videoSearchProvider =
+    NotifierProvider<VideoSearchController, VideoSearchState>(
+        VideoSearchController.new);

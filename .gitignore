@@ -32,5 +32,13 @@ dist/
 # sources/ keeps two levels: music/, video/, anime/ (tracked via .gitkeep).
 sources/**/*.js
 
+# Flutter
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+windows/flutter/ephemeral/
+flutter/windows/flutter/ephemeral/
+
 # OS / editor
 .DS_Store

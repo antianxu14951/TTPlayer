@@ -1,0 +1,73 @@
+library;
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:window_manager/window_manager.dart';
+
+import 'core/db/app_database.dart';
+import 'core/db/settings_store.dart';
+import 'core/music/lx_source.dart';
+import 'core/net/proxy_server.dart';
+import 'core/theme/app_theme.dart';
+import 'core/theme/palette.dart';
+import 'features/shell/app_shell.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  MediaKit.ensureInitialized();
+
+  await windowManager.ensureInitialized();
+  const windowOptions = WindowOptions(
+    size: Size(1280, 820),
+    minimumSize: Size(1024, 680),
+    title: 'TT播放器',
+    center: true,
+    backgroundColor: Colors.transparent,
+    titleBarStyle: TitleBarStyle.normal,
+  );
+  await windowManager.waitUntilReadyToShow(windowOptions, () async {
+    await windowManager.show();
+    await windowManager.focus();
+  });
+
+  await AppDatabase.initialize();
+  // 本地代理与 LX 音源脚本启动不阻塞 UI。
+  unawaited(proxyServer.start());
+  unawaited(bootstrapLxSources());
+
+  runApp(const ProviderScope(child: TTPlayerApp()));
+}
+
+class TTPlayerApp extends ConsumerWidget {
+  const TTPlayerApp({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(settingsProvider);
+    final palette = paletteById(settings.value?.theme ?? 'daylight');
+    return MaterialApp(
+      title: 'TT播放器',
+      debugShowCheckedModeBanner: false,
+      theme: buildAppTheme(palette),
+      builder: (context, child) {
+        // 色板扩展色挂进主题，业务代码经 ttColors(context) 取色。
+        final base = Theme.of(context);
+        return Theme(
+          data: base.copyWith(extensions: [ttColorsFrom(palette)]),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
+      localizationsDelegates: const [
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      supportedLocales: const [Locale('zh', 'CN'), Locale('en', 'US')],
+      locale: const Locale('zh', 'CN'),
+      home: const AppShell(),
+    );
+  }
+}
