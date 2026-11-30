@@ -583,8 +583,9 @@ class _QueueButtonState extends State<_QueueButton> {
           ),
           CompositedTransformFollower(
             link: _link,
-            targetAnchor: Alignment.topCenter,
-            followerAnchor: Alignment.bottomCenter,
+            // 右缘对齐按钮右缘，面板向左展开，避免超出窗口右边界被裁。
+            targetAnchor: Alignment.topRight,
+            followerAnchor: Alignment.bottomRight,
             offset: const Offset(0, -8),
             child: const QueuePanel(),
           ),

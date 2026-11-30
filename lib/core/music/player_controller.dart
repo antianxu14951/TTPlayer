@@ -174,6 +174,13 @@ class PlayerController extends Notifier<PlayerState> {
     }
   }
 
+  /// 追加到队列末尾并立即跳到该曲播放（搜索页点播用）。
+  Future<void> enqueueAndPlay(Track track) async {
+    final queue = [...state.queue, track];
+    state = state.copyWith(queue: queue, index: queue.length - 1);
+    await _playCurrent();
+  }
+
   Future<void> playAt(int index) async {
     if (index < 0 || index >= state.queue.length) return;
     state = state.copyWith(index: index);

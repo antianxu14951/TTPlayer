@@ -88,7 +88,7 @@ class MusicSearchController extends Notifier<MusicSearchState> {
         source: hit.source,
         sourceUrl: url,
       );
-      await ref.read(playerProvider.notifier).enqueue(track);
+      await ref.read(playerProvider.notifier).enqueueAndPlay(track);
       state = state.copyWith(resolving: '', message: '已加入播放：${hit.title}');
     } catch (e) {
       state = state.copyWith(resolving: '', message: '解析失败：$e');

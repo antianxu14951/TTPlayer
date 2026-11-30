@@ -3,14 +3,44 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/models/track.dart';
 import '../../core/music/player_controller.dart';
 import '../../core/theme/app_theme.dart';
 
-class QueuePanel extends ConsumerWidget {
+/// 统一行高，用于精确滚动定位当前曲目。
+const double _kRowHeight = 52;
+
+class QueuePanel extends ConsumerStatefulWidget {
   const QueuePanel({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<QueuePanel> createState() => _QueuePanelState();
+}
+
+class _QueuePanelState extends ConsumerState<QueuePanel> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    // 打开面板时定位到正在播放的曲目。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final index = ref.read(playerProvider).index;
+      if (index >= 0 && _scroll.hasClients) {
+        final max = _scroll.position.maxScrollExtent;
+        _scroll.jumpTo((index * _kRowHeight - 100).clamp(0.0, max));
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final player = ref.watch(playerProvider);
     final c = ttColors(context);
     final theme = Theme.of(context);
@@ -60,47 +90,108 @@ class QueuePanel extends ConsumerWidget {
                     child: Text('队列为空', style: TextStyle(fontSize: 13)),
                   )
                 : ListView.builder(
+                    controller: _scroll,
                     padding: const EdgeInsets.symmetric(vertical: 6),
+                    itemExtent: _kRowHeight,
                     itemCount: player.queue.length,
                     itemBuilder: (context, i) {
                       final track = player.queue[i];
                       final isCurrent = i == player.index;
-                      return ListTile(
-                        dense: true,
-                        selected: isCurrent,
-                        selectedColor: c.accent,
-                        leading: Text(
-                          '${i + 1}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: isCurrent ? c.accent : c.muted,
-                          ),
-                        ),
-                        title: Text(
-                          track.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                        subtitle: Text(
-                          track.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close, size: 16),
-                          onPressed: () => ref
-                              .read(playerProvider.notifier)
-                              .removeFromQueue(i),
-                        ),
-                        onTap: () =>
-                            ref.read(playerProvider.notifier).playAt(i),
+                      return _QueueRow(
+                        track: track,
+                        index: i,
+                        isCurrent: isCurrent,
+                        isPlaying: isCurrent && player.playing,
                       );
                     },
                   ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _QueueRow extends ConsumerWidget {
+  const _QueueRow({
+    required this.track,
+    required this.index,
+    required this.isCurrent,
+    required this.isPlaying,
+  });
+
+  final Track track;
+  final int index;
+  final bool isCurrent;
+  final bool isPlaying;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = ttColors(context);
+    final theme = Theme.of(context);
+    return InkWell(
+      hoverColor: c.surfaceHover,
+      onTap: () => ref.read(playerProvider.notifier).playAt(index),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 26,
+              // 当前曲目用动态音波图标替代序号。
+              child: isCurrent
+                  ? Icon(
+                      Icons.graphic_eq_rounded,
+                      size: 16,
+                      color: c.accent,
+                    )
+                  : Text(
+                      '${index + 1}',
+                      style: TextStyle(fontSize: 12, color: c.muted),
+                    ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: isCurrent ? c.accent : null,
+                      fontWeight: isCurrent ? FontWeight.w600 : null,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '${track.artist}${track.source.isEmpty ? '' : ' · ${track.source}'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ),
+            ),
+            if (isCurrent)
+              Padding(
+                padding: const EdgeInsets.only(left: 6),
+                child: Text(
+                  isPlaying ? '播放中' : '已暂停',
+                  style: TextStyle(fontSize: 11, color: c.accent),
+                ),
+              ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              icon: Icon(Icons.close, size: 16, color: c.muted),
+              onPressed: () =>
+                  ref.read(playerProvider.notifier).removeFromQueue(index),
+            ),
+          ],
+        ),
       ),
     );
   }
