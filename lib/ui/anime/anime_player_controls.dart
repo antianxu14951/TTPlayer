@@ -14,6 +14,7 @@ import '../../core/db/app_database.dart';
 import '../../core/theme/app_theme.dart';
 import 'anime_player_bits.dart';
 import 'anime_watch_view.dart';
+import '../shell/window_state.dart';
 
 /// 音量落库用的设置键（与视频模块的 `video_volume` 分开，互不干扰）。
 const String kAnimeVolumeSettingKey = 'anime_volume';
@@ -53,6 +54,8 @@ class _AnimePlayerControlsState extends State<AnimePlayerControls>
   Future<void> _syncFullscreen() async {
     try {
       final fs = await windowManager.isFullScreen();
+      // 壳层据此隐藏顶栏/底栏（见 ui/shell/window_state.dart）。
+      windowFullscreen.value = fs;
       if (mounted && fs != _fullscreen) setState(() => _fullscreen = fs);
     } catch (_) {
       // 读不到窗口状态不影响播放，保持当前按钮样式即可。
@@ -69,11 +72,13 @@ class _AnimePlayerControlsState extends State<AnimePlayerControls>
 
   @override
   void onWindowEnterFullScreen() {
+    windowFullscreen.value = true;
     if (mounted && !_fullscreen) setState(() => _fullscreen = true);
   }
 
   @override
   void onWindowLeaveFullScreen() {
+    windowFullscreen.value = false;
     if (mounted && _fullscreen) setState(() => _fullscreen = false);
   }
 

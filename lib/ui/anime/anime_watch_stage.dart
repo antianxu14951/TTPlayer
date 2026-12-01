@@ -14,6 +14,7 @@ import 'package:window_manager/window_manager.dart';
 import '../../core/models/media.dart';
 import 'anime_watch_body.dart';
 import 'anime_watch_view.dart';
+import '../shell/window_state.dart';
 
 class AnimeWatchStage extends StatefulWidget {
   const AnimeWatchStage({
@@ -81,6 +82,8 @@ class _AnimeWatchStageState extends State<AnimeWatchStage> {
     // 离开观看态（返回详情页 / 首页）必须退出全屏，否则会把整个应用
     // 困在全屏里，用户找不到标题栏。
     unawaited(windowManager.setFullScreen(false).catchError((_) {}));
+    // 壳层顶栏/底栏同步恢复（此时控制栏可能已不挂载，收不到窗口事件）。
+    windowFullscreen.value = false;
     super.dispose();
   }
 

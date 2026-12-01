@@ -16,6 +16,7 @@ import '../../core/theme/app_theme.dart';
 import '../../core/video/grouping.dart';
 import '../../core/video/service.dart';
 import '../shell/watch_bar.dart';
+import '../shell/window_state.dart';
 import '../common/widgets.dart';
 
 String _formatMs(int ms) {
@@ -882,15 +883,24 @@ class _WatchPageState extends State<_WatchPage> {
   bool _episodesOpen = false;
   bool _fullscreen = false;
 
+  @override
+  void dispose() {
+    // 全屏状态下直接返回：除了复位壳层标记，还必须真正退出窗口全屏，
+    // 否则窗口仍全屏着，返回后的页面铺满屏幕且没有顶栏/底栏。
+    if (_fullscreen) {
+      windowFullscreen.value = false;
+      unawaited(windowManager.setFullScreen(false).catchError((_) {}));
+    } else {
+      windowFullscreen.value = false;
+    }
+    super.dispose();
+  }
+
   Future<void> _toggleFullscreen() async {
     final next = !_fullscreen;
     await windowManager.setFullScreen(next);
     setState(() => _fullscreen = next);
-    if (next) {
-      // 全屏时隐藏标题栏对应区域，退出时恢复。
-      await windowManager.hide();
-      await windowManager.show();
-    }
+    windowFullscreen.value = next;
   }
 
   @override

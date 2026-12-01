@@ -15,6 +15,7 @@ import '../music/music_view.dart';
 import '../settings/settings_page.dart';
 import '../video/video_view.dart';
 import 'watch_bar.dart';
+import 'window_state.dart';
 
 /// 当前激活模式（music / video / anime）。
 class ActiveModeController extends Notifier<String> {
@@ -87,28 +88,35 @@ class _AppShellState extends ConsumerState<AppShell> {
       );
     });
     return Scaffold(
-      body: Column(
-        children: [
-          _TopBar(mode: mode),
-          Expanded(
-            // IndexedStack 保持三页状态（切回音乐不重置队列页）。
-            child: _suppressWindowsSemantics(
-              child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                child: KeyedSubtree(
-                  key: ValueKey(mode),
-                  child: switch (mode) {
-                    'video' => const VideoView(),
-                    'anime' => const AnimeView(),
-                    _ => const MusicView(),
-                  },
+      body: ValueListenableBuilder<bool>(
+        valueListenable: windowFullscreen,
+        builder: (context, fullscreen, _) => Column(
+          children: [
+            // ⚠️ 顶栏/底栏不能用 if 条件插拔：Column 按位置匹配 Element，
+            // 一旦少了一个槽，Expanded 整棵子树（含播放器/观看页状态）会被
+            // 销毁重建 —— 表现为一点全屏就退回推荐页。Offstage 只隐藏
+            // 不卸载，槽位永远稳定。
+            Offstage(offstage: fullscreen, child: _TopBar(mode: mode)),
+            Expanded(
+              // IndexedStack 保持三页状态（切回音乐不重置队列页）。
+              child: _suppressWindowsSemantics(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 220),
+                  child: KeyedSubtree(
+                    key: ValueKey(mode),
+                    child: switch (mode) {
+                      'video' => const VideoView(),
+                      'anime' => const AnimeView(),
+                      _ => const MusicView(),
+                    },
+                  ),
                 ),
               ),
             ),
-          ),
-          // 版权栏：固定在最下方，任何模式/任何页面状态下都常驻可见。
-          const _FooterBar(),
-        ],
+            // 版权栏：固定在最下方，任何模式/任何页面状态下都常驻可见。
+            Offstage(offstage: fullscreen, child: const _FooterBar()),
+          ],
+        ),
       ),
     );
   }
