@@ -16,7 +16,7 @@
 library;
 
 /// 当前版本（语义化版本，不含 build number）。
-const String kAppVersion = '3.0.0';
+const String kAppVersion = '3.0.1';
 
 /// 代号，随大版本走。
 const String kAppCodename = '三合一';
@@ -78,6 +78,15 @@ class AppRelease {
 /// 插在这行之后，别删这行注释。
 const List<AppRelease> kReleases = <AppRelease>[
   // bump:insert
+  AppRelease(
+    version: '3.0.1',
+    codename: kAppCodename,
+    date: '2026-12-02',
+    notes: [
+      '修复播放全屏：全屏时隐藏顶栏与底栏；全屏状态下直接返回不再把返回页撑满屏；点击全屏不再意外退出播放页',
+    ],
+  ),
+
   AppRelease(
     version: '3.0.0',
     codename: kAppCodename,
