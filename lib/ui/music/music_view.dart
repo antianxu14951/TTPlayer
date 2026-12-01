@@ -9,6 +9,7 @@ import '../../core/music/player_controller.dart';
 import '../../core/theme/app_theme.dart';
 import '../common/widgets.dart';
 import 'queue_panel.dart';
+import 'recommend_section.dart';
 import 'search_page.dart';
 
 String _formatDuration(int ms) {
@@ -31,6 +32,18 @@ class _MusicViewState extends ConsumerState<MusicView> {
     final lib = ref.watch(libraryProvider);
     final search = ref.watch(musicSearchProvider);
     final c = ttColors(context);
+
+    // 播放反馈必须可见：试听成功（已加入播放）/ 失败（解析失败原因）
+    // 都经 message 通知。之前没人显示它，试听失败就是静默无反应。
+    ref.listen<String>(
+      musicSearchProvider.select((s) => s.message),
+      (prev, next) {
+        if (next.isEmpty) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(next)));
+      },
+    );
 
     return lib.when(
       loading: () => const Center(child: CircularProgressIndicator()),
@@ -65,12 +78,33 @@ class _MusicViewState extends ConsumerState<MusicView> {
                     child: searching
                         ? _SearchResults(search: search)
                         : tracks.isEmpty
-                            ? EmptyState(
-                                icon: Icons.library_music_outlined,
-                                title: '歌单还是空的',
-                                subtitle: '在上方搜索歌曲，或把本地音乐导入曲库',
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // 没有本地曲目时推荐区就是主角；
+                                  // 拉不到网络时整区自动收起。
+                                  const RecommendSection(),
+                                  Expanded(
+                                    child: EmptyState(
+                                      icon: Icons.library_music_outlined,
+                                      title: '歌单还是空的',
+                                      subtitle:
+                                          '在上方搜索歌曲，或把本地音乐导入曲库',
+                                    ),
+                                  ),
+                                ],
                               )
-                            : _TrackTable(tracks: tracks),
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  // 推荐歌单固定在曲目表上方：横滑封面卡片，
+                                  // 网络不可用时自动消失，不占地方。
+                                  const RecommendSection(),
+                                  Expanded(
+                                    child: _TrackTable(tracks: tracks),
+                                  ),
+                                ],
+                              ),
                   ),
                   _PlayerBar(player: player, volume: player.volume),
                 ],
@@ -117,6 +151,16 @@ class _SearchBarState extends ConsumerState<_SearchBar> {
   Widget build(BuildContext context) {
     final c = ttColors(context);
     final hasText = _controller.text.isNotEmpty;
+    // 搜索也可以被外部触发（推荐歌单弹窗点曲目 = 按歌名搜索）：关键词
+    // 变化时同步进输入框，用户能看到自己搜的是什么、也能改词重搜。
+    ref.listen<String>(
+      musicSearchProvider.select((s) => s.keyword),
+      (prev, next) {
+        if (next.isNotEmpty && _controller.text != next) {
+          _controller.text = next;
+        }
+      },
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
       child: TextField(

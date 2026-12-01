@@ -20,7 +20,10 @@ class AppSettings {
     this.playerAdFilter = false,
     this.searchLimitPerSource = 20,
     this.searchTimeoutSeconds = 15,
-    this.animeRuleAutoUpdate = false,
+    this.animeRuleAutoUpdate = true,
+    this.animeGoodRules = const <String>[],
+    this.appAutoUpdate = true,
+    this.appUpdateCheckedAt = 0,
     this.backgroundPath = '',
   });
 
@@ -43,7 +46,13 @@ class AppSettings {
       playerAdFilter: asT(get('player_ad_filter'), false),
       searchLimitPerSource: asT(get('search_limit_per_source'), 20),
       searchTimeoutSeconds: asT(get('search_timeout_seconds'), 15),
-      animeRuleAutoUpdate: asT(get('anime_rule_auto_update'), false),
+      animeRuleAutoUpdate: asT(get('anime_rule_auto_update'), true),
+      animeGoodRules: asT(get('anime_good_rules'), '')
+          .split(',')
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false),
+      appAutoUpdate: asT(get('app_auto_update'), true),
+      appUpdateCheckedAt: asT(get('app_update_checked_at'), 0),
       backgroundPath: asT(get('background_image'), ''),
     );
   }
@@ -65,6 +74,22 @@ class AppSettings {
   final int searchTimeoutSeconds;
   final bool animeRuleAutoUpdate;
 
+  /// 实测能出播放地址的规则名（最近成功的在前）。
+  ///
+  /// 【2026-12-02】内置规则里能播的站常年只有一两个，而详情页只能按
+  /// "有没有分集"排序 —— 用户第一眼看到的常是"1281 集但播不了"的站。
+  /// 把真正播成功过的站点记下来，下次把它们的源排到最前，一次踩坑换长期受益。
+  final List<String> animeGoodRules;
+
+  /// 启动时自动检查应用新版本（与规则更新是两个独立开关）。
+  final bool appAutoUpdate;
+
+  /// 上次应用版本检查时间（毫秒时间戳，0 = 从未检查）。
+  ///
+  /// 用一个时间戳而不是布尔量：换网络/开代理后能自愈，不会因为某次失败
+  /// 就永久关闭检查。
+  final int appUpdateCheckedAt;
+
   /// 背景层素材路径（图片/视频，与 Python 版 background_image 同键）。
   final String backgroundPath;
 
@@ -84,6 +109,9 @@ class AppSettings {
     int? searchLimitPerSource,
     int? searchTimeoutSeconds,
     bool? animeRuleAutoUpdate,
+    List<String>? animeGoodRules,
+    bool? appAutoUpdate,
+    int? appUpdateCheckedAt,
     String? backgroundPath,
   }) {
     return AppSettings(
@@ -103,6 +131,9 @@ class AppSettings {
       searchLimitPerSource: searchLimitPerSource ?? this.searchLimitPerSource,
       searchTimeoutSeconds: searchTimeoutSeconds ?? this.searchTimeoutSeconds,
       animeRuleAutoUpdate: animeRuleAutoUpdate ?? this.animeRuleAutoUpdate,
+      animeGoodRules: animeGoodRules ?? this.animeGoodRules,
+      appAutoUpdate: appAutoUpdate ?? this.appAutoUpdate,
+      appUpdateCheckedAt: appUpdateCheckedAt ?? this.appUpdateCheckedAt,
       backgroundPath: backgroundPath ?? this.backgroundPath,
     );
   }
@@ -133,6 +164,11 @@ class SettingsController extends AsyncNotifier<AppSettings> {
     await db.saveSetting('player_speed', next.playerSpeed);
     await db.saveSetting('player_danmaku', next.playerDanmaku);
     await db.saveSetting('player_ad_filter', next.playerAdFilter);
+    // 之前漏存这个键：设置页拨了「自动更新规则」，重启后又回到默认值。
+    await db.saveSetting('anime_rule_auto_update', next.animeRuleAutoUpdate);
+    await db.saveSetting('anime_good_rules', next.animeGoodRules.join(','));
+    await db.saveSetting('app_auto_update', next.appAutoUpdate);
+    await db.saveSetting('app_update_checked_at', next.appUpdateCheckedAt);
     await db.saveSetting('background_image', next.backgroundPath);
   }
 }

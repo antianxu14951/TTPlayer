@@ -122,18 +122,6 @@ class LibraryController extends AsyncNotifier<LibraryState> {
     await refresh();
   }
 
-  Future<void> addTrackToPlaylist(String playlistId, Track track) async {
-    final db = AppDatabase.instance;
-    await db.upsertTrack(track);
-    final s = state.value ?? const LibraryState();
-    final ids = s.trackIdsOf(playlistId);
-    if (!ids.contains(track.id)) {
-      ids.add(track.id);
-      await db.replacePlaylistTracks(playlistId, ids);
-    }
-    await refresh();
-  }
-
   Future<void> removeFromPlaylist(String playlistId, String trackId) async {
     final db = AppDatabase.instance;
     final s = state.value ?? const LibraryState();

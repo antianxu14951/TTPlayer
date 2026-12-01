@@ -4,8 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/anime/rule_bundle.dart';
+import '../../core/anime/rule_updater.dart';
+import '../../core/db/app_database.dart';
 import '../../core/db/settings_store.dart';
+import '../../core/theme/app_theme.dart';
 import '../../core/theme/palette.dart';
+import 'update_section.dart';
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -123,16 +128,13 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 24),
+          _SectionTitle('动漫规则'),
+          const SizedBox(height: 8),
+          const _AnimeRuleSection(),
+          const SizedBox(height: 24),
           _SectionTitle('关于'),
           const SizedBox(height: 8),
-          ListTile(
-            title: const Text('TT播放器'),
-            subtitle: const Text(
-              'v3.0.0 · Flutter 重构版\n'
-              '版本号以 version.py 为发布事实源；update.py 引导器保留',
-              style: TextStyle(height: 1.5),
-            ),
-          ),
+          const AppVersionSection(),
           const SizedBox(height: 12),
           Text(
             '© 2026 TT播放器 · 三色：底色 / 墨色 / 朱红',
@@ -140,6 +142,193 @@ class SettingsPage extends ConsumerWidget {
             textAlign: TextAlign.center,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// KazumiRules 规则：在线更新（KazumiRules 官方仓库）+ 启用开关 + 内置重载。
+///
+/// 【2026-12-02】之前只有「重新同步」——那是把随包的 sources/anime/*.json
+/// 重新导入一遍，规则内容永远不会变。站点改名或换域名后只能等新版本。
+/// 现在接上官方仓库的 `index.json`：按版本号增量更新，启动时后台自动检查。
+class _AnimeRuleSection extends ConsumerStatefulWidget {
+  const _AnimeRuleSection();
+
+  @override
+  ConsumerState<_AnimeRuleSection> createState() => _AnimeRuleSectionState();
+}
+
+class _AnimeRuleSectionState extends ConsumerState<_AnimeRuleSection> {
+  bool _checking = false;
+
+  Future<void> _checkOnline() async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    try {
+      final result = await KazumiRuleUpdater().run();
+      ref.invalidate(animeRulesProvider);
+      ref.invalidate(animeRuleUpdateMetaProvider);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.ok
+                ? result.message
+                : '${result.message}：${result.detail}',
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('检查更新失败：$e')));
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _reloadBundled() async {
+    final result = await syncBundledAnimeRules();
+    ref.invalidate(animeRulesProvider);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '内置规则重载完成：新增 ${result.added}，'
+          '更新 ${result.updated}，共 ${result.total} 条',
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ttColors(context);
+    final settings = ref.watch(settingsProvider).value ?? const AppSettings();
+    final async = ref.watch(animeRulesProvider);
+    final meta = ref.watch(animeRuleUpdateMetaProvider).value;
+
+    final status = describeRuleUpdateAge(meta?.checkedAt);
+    final lastMessage = (meta?.message ?? '').trim();
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.auto_stories_outlined, size: 18),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'KazumiRules 在线规则',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _checking ? null : _checkOnline,
+                  icon: _checking
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_download_outlined, size: 17),
+                  label: Text(_checking ? '检查中…' : '检查更新'),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 26, right: 4, bottom: 4),
+              child: Text(
+                lastMessage.isEmpty ? status : '$status · $lastMessage',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.4),
+              ),
+            ),
+            SwitchListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '启动时自动检查更新',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              subtitle: Text(
+                '每 6 小时最多一次；站点改名或换域名后不用等新版本',
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+              value: settings.animeRuleAutoUpdate,
+              onChanged: (v) => ref
+                  .read(settingsProvider.notifier)
+                  .save((s) => s.copyWith(animeRuleAutoUpdate: v)),
+            ),
+            Divider(height: 18, color: c.border),
+            async.when(
+              loading: () => const Padding(
+                padding: EdgeInsets.symmetric(vertical: 10),
+                child: Text('正在读取规则…', style: TextStyle(fontSize: 12)),
+              ),
+              error: (e, _) => Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Text('规则读取失败：$e',
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              data: (rules) {
+                final enabled = rules.where((r) => r.enabled).length;
+                if (rules.isEmpty) {
+                  return const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 10),
+                    child: Text('暂无规则', style: TextStyle(fontSize: 12)),
+                  );
+                }
+                return ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(
+                    '共 ${rules.length} 条，已启用 $enabled 条（点击展开）',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  children: [
+                    for (final rule in rules)
+                      SwitchListTile(
+                        dense: true,
+                        title: Text(
+                          rule.name,
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        subtitle: Text(
+                          '${rule.origin == 'kazumi' ? 'Kazumi' : '自定义'}'
+                          '${rule.version.isEmpty ? '' : ' · v${rule.version}'}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        value: rule.enabled,
+                        onChanged: (v) async {
+                          await AppDatabase.instance
+                              .upsertAnimeRule(rule.copyWith(enabled: v));
+                          ref.invalidate(animeRulesProvider);
+                        },
+                      ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: _reloadBundled,
+                        icon: const Icon(Icons.restore_rounded, size: 16),
+                        label: const Text(
+                          '从内置文件重载',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
       ),
     );
   }

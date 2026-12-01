@@ -45,24 +45,28 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
     final c = ttColors(context);
     final theme = Theme.of(context);
 
-    return Container(
-      width: 380,
-      height: 420,
-      decoration: BoxDecoration(
-        color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: c.border),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.12),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+    // 本面板经 OverlayEntry 插入，不在 MaterialApp 的 Material 子树里；
+    // 行内 InkWell 需要 Material 祖先，缺了就整面板红色错误条。
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        width: 380,
+        height: 420,
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardTheme.color,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: c.border),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.12),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
             child: Row(
@@ -106,6 +110,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                   ),
           ),
         ],
+      ),
       ),
     );
   }

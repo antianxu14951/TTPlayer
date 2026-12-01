@@ -3,7 +3,9 @@ description: "TT播放器 — 音乐 / 视频 / 动漫三合一播放器（Flutt
 publish_to: 'none'
 
 # 大版本 +1：由 PySide6 2.3.0 重构为 Flutter 3.0.0（语义化版本规则）。
-# version.py 仍是发布与更新系统的版本事实源，pubspec 与其保持同步。
+# 这里的 version 是构建系统的版本源；lib/core/update/version.dart 的
+# kAppVersion 必须与之一致（test/version_test.dart 会断言，发版用
+# `dart run tool/bump.dart` 一次改完，别手改）。
 version: 3.0.0+1
 
 environment:
@@ -17,19 +19,20 @@ dependencies:
 
   # 状态管理与路由
   flutter_riverpod: ^2.6.1
-  go_router: ^14.6.2
 
   # 网络与解析
   dio: ^5.7.0
   equatable: ^2.0.5
-  xml: ^6.5.0
   crypto: ^3.0.6
   html_unescape: ^2.0.0
 
   # 存储
   sqflite_common_ffi: ^2.3.3
-  path_provider: ^2.1.5
   path: ^1.9.1
+
+  # 读 Windows 注册表（跟随系统代理，等价 Kazumi 的 SystemProxyService）
+  win32: ^5.15.0
+  ffi: ^2.1.0
 
   # 播放内核（音乐 + 视频统一走 libmpv）
   media_kit: ^1.2.0
@@ -39,12 +42,23 @@ dependencies:
   # 桌面窗口
   window_manager: ^0.4.3
 
+  # 动漫播放地址嗅探：Kazumi 同款 fork，headless WebView2 + 媒体请求 hook
+  webview_windows:
+    git:
+      url: https://github.com/Predidit/flutter-webview-windows.git
+      ref: 2b3306d2bfb9f22cbb328743b60e547cf50f0c3c
+
   # 图片与 UI 组件
   cached_network_image: ^3.4.1
-  marquee: ^2.2.3
 
   # 背景图/视频选择
   file_picker: ^8.3.7
+  html: ^0.15.7
+  # rule_engine.dart 直接使用 xpath_selector 的 XPath API，
+  # 不能只靠 xpath_selector_html_parser 的传递依赖。
+  xpath_selector: ^3.0.2
+  xpath_selector_html_parser: ^3.0.1
+  json_path: ^0.9.0
 
 dev_dependencies:
   flutter_test:

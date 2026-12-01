@@ -11,6 +11,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import '../models/anime_rule.dart';
 import '../models/media.dart';
 import '../models/track.dart';
+import '../video/catalog_cache.dart';
 
 class AppDatabase {
   AppDatabase._(this._db);
@@ -35,30 +36,16 @@ class AppDatabase {
     );
   }
 
-  /// database_location.json 指针：故意放 SQLite 外（鸡生蛋问题）。
-  static File locationPointer(Directory data) =>
-      File(p.join(data.path, 'database_location.json'));
-
+  /// database_location.json 指针机制已移除（2026-12-01）：
+  /// 指针曾被外部程序污染导致数据写进临时目录，且 Flutter 版从不写指针。
+  /// 现在整个客户端只使用一个固定数据库：<数据目录>/media/musicplayer.db，
+  /// 仅 TTPLAYER_DATA_DIR 环境变量可改数据目录（测试隔离用）。
   static String defaultDbPath(Directory data) =>
       p.join(data.path, 'media', 'musicplayer.db');
 
-  static String currentDbPath() {
-    final data = dataDir();
-    final pointer = locationPointer(data);
-    if (pointer.existsSync()) {
-      try {
-        final j =
-            jsonDecode(pointer.readAsStringSync()) as Map<String, Object?>;
-        final file = (j['db_file'] ?? '') as String;
-        if (file.isNotEmpty) return file;
-      } catch (_) {
-        // 指针损坏时回落默认位置，不阻塞启动。
-      }
-    }
-    return defaultDbPath(data);
-  }
+  static String currentDbPath() => defaultDbPath(dataDir());
 
-  static Future<void> initialize() async {
+  static Future<void> initialize({String? dbPath}) async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
 
@@ -68,7 +55,7 @@ class AppDatabase {
     }
 
     final db = await databaseFactory.openDatabase(
-      currentDbPath(),
+      dbPath ?? currentDbPath(),
       options: OpenDatabaseOptions(
         version: 5,
         onConfigure: (db) async {
@@ -81,6 +68,12 @@ class AppDatabase {
       ),
     );
     _instance = AppDatabase._(db);
+  }
+
+  /// 关闭数据库（测试隔离或退出清理用）。
+  Future<void> close() async {
+    await _db.close();
+    if (identical(_instance, this)) _instance = null;
   }
 
   static Future<void> _createSchema(Database db) async {
@@ -171,15 +164,19 @@ class AppDatabase {
             updated_at  REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (kind, media_id, episode_id)
         )''',
-      'media_favorites': '''
-        CREATE TABLE IF NOT EXISTS media_favorites (
-            kind       TEXT NOT NULL,
-            media_id   TEXT NOT NULL,
-            title      TEXT NOT NULL DEFAULT '',
-            cover      TEXT NOT NULL DEFAULT '',
-            payload    TEXT NOT NULL DEFAULT '{}',
-            created_at REAL NOT NULL DEFAULT 0,
-            PRIMARY KEY (kind, media_id)
+      'anime_history': '''
+        CREATE TABLE IF NOT EXISTS anime_history (
+            name          TEXT NOT NULL,
+            rule_name     TEXT NOT NULL,
+            source_id     TEXT NOT NULL DEFAULT '',
+            cover         TEXT NOT NULL DEFAULT '',
+            episode_id    TEXT NOT NULL DEFAULT '',
+            episode_title TEXT NOT NULL DEFAULT '',
+            episode_index INTEGER NOT NULL DEFAULT 0,
+            position_ms   INTEGER NOT NULL DEFAULT 0,
+            duration_ms   INTEGER NOT NULL DEFAULT 0,
+            updated_at    REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (name, rule_name)
         )''',
       'video_history': '''
         CREATE TABLE IF NOT EXISTS video_history (
@@ -197,12 +194,11 @@ class AppDatabase {
             duration_ms   INTEGER NOT NULL DEFAULT 0,
             updated_at    REAL NOT NULL DEFAULT 0
         )''',
-      'search_history': '''
-        CREATE TABLE IF NOT EXISTS search_history (
-            kind        TEXT NOT NULL,
-            keyword     TEXT NOT NULL,
-            searched_at REAL NOT NULL DEFAULT 0,
-            PRIMARY KEY (kind, keyword)
+      'video_catalog_cache': '''
+        CREATE TABLE IF NOT EXISTS video_catalog_cache (
+            cache_key  TEXT PRIMARY KEY,
+            payload    TEXT NOT NULL DEFAULT '[]',
+            updated_at REAL NOT NULL DEFAULT 0
         )''',
       'lx_sources': '''
         CREATE TABLE IF NOT EXISTS lx_sources (
@@ -229,10 +225,6 @@ class AppDatabase {
           'ON media_progress(kind, media_id)',
       'CREATE INDEX IF NOT EXISTS idx_video_history_updated '
           'ON video_history(updated_at DESC)',
-      'CREATE INDEX IF NOT EXISTS idx_media_favorites_kind '
-          'ON media_favorites(kind, created_at)',
-      'CREATE INDEX IF NOT EXISTS idx_search_history_kind '
-          'ON search_history(kind, searched_at)',
     ];
     for (final sql in indexes) {
       await db.execute(sql);
@@ -296,11 +288,6 @@ class AppDatabase {
       'name': name,
       'created_at': createdAt,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
-  Future<void> renamePlaylist(String id, String name) async {
-    await _db
-        .update('playlists', {'name': name}, where: 'id = ?', whereArgs: [id]);
   }
 
   Future<void> deletePlaylist(String id) async {
@@ -415,6 +402,114 @@ class AppDatabase {
     await _db.delete('video_history');
   }
 
+  // ---------- 动漫观看历史 ----------
+
+  Future<void> saveAnimeHistory(AnimeHistoryEntry e) async {
+    await _db.insert(
+      'anime_history',
+      {
+        'name': e.name,
+        'rule_name': e.ruleName,
+        'source_id': e.sourceId,
+        'cover': e.cover,
+        'episode_id': e.episodeId,
+        'episode_title': e.episodeTitle,
+        'episode_index': e.episodeIndex,
+        'position_ms': e.positionMs,
+        'duration_ms': e.durationMs,
+        'updated_at': e.updatedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<List<AnimeHistoryEntry>> loadAnimeHistory({int limit = 60}) async {
+    final rows = await _db.query(
+      'anime_history',
+      orderBy: 'updated_at DESC',
+      limit: limit,
+    );
+    return rows.map((r) => AnimeHistoryEntry(
+          name: (r['name'] ?? '') as String,
+          ruleName: (r['rule_name'] ?? '') as String,
+          sourceId: (r['source_id'] ?? '') as String,
+          cover: (r['cover'] ?? '') as String,
+          episodeId: (r['episode_id'] ?? '') as String,
+          episodeTitle: (r['episode_title'] ?? '') as String,
+          episodeIndex: (r['episode_index'] ?? 0) as int,
+          positionMs: (r['position_ms'] ?? 0) as int,
+          durationMs: (r['duration_ms'] ?? 0) as int,
+          updatedAt: ((r['updated_at'] ?? 0) as num).toDouble(),
+        )).toList();
+  }
+
+  Future<void> clearAnimeHistory() async {
+    await _db.delete('anime_history');
+  }
+
+  // ---------- 视频目录缓存（推荐 / 分类共用） ----------
+
+  Future<VideoCatalogEntry?> loadVideoCatalog(String key) async {
+    final rows = await _db.query(
+      'video_catalog_cache',
+      where: 'cache_key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    try {
+      return VideoCatalogEntry.decode((rows.first['payload'] ?? '').toString());
+    } catch (_) {
+      // 缓存损坏按无缓存处理，下次联网会重写。
+      return null;
+    }
+  }
+
+  Future<void> saveVideoCatalog(VideoCatalogEntry entry) async {
+    await _db.insert(
+      'video_catalog_cache',
+      {
+        'cache_key': entry.key,
+        'payload': entry.encode(),
+        'updated_at': entry.updatedAt,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  /// 通用原始缓存（动漫推荐/分类等非 MediaItem 数据也复用这张表）。
+  Future<String?> loadRawCatalog(String key) async {
+    final rows = await _db.query(
+      'video_catalog_cache',
+      where: 'cache_key = ?',
+      whereArgs: [key],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final v = rows.first['payload'];
+    return v == null ? null : v.toString();
+  }
+
+  Future<void> saveRawCatalog(String key, String payload) async {
+    await _db.insert(
+      'video_catalog_cache',
+      {
+        'cache_key': key,
+        'payload': payload,
+        'updated_at': DateTime.now().millisecondsSinceEpoch / 1000.0,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteRawCatalog(String key) async {
+    await _db.delete(
+      'video_catalog_cache',
+      where: 'cache_key = ?',
+      whereArgs: [key],
+    );
+  }
+
   // ---------- 视频源 ----------
 
   Future<List<VideoSource>> loadVideoSources() async {
@@ -430,7 +525,8 @@ class AppDatabase {
         enabled: (r['enabled'] ?? 0) == 1,
         isAdult: (r['is_adult'] ?? 0) == 1,
         failures: (r['failures'] ?? 0) as int,
-        disabledUntil: ((r['disabled_until'] ?? 0) as num).toDouble(),        createdAt: ((r['created_at'] ?? 0) as num).toString(),
+        disabledUntil: ((r['disabled_until'] ?? 0) as num).toDouble(),
+        createdAt: ((r['created_at'] ?? 0) as num).toString(),
       );
 
   Future<void> upsertVideoSource(VideoSource s) async {
@@ -484,7 +580,14 @@ class AppDatabase {
       try {
         final payload =
             jsonDecode((row['payload'] ?? '{}') as String) as Map<String, Object?>;
-        out.add(AnimeRule.fromJson(payload));
+        // 表字段是启用状态 / 来源 / 版本的唯一事实源，payload 只存规则配置。
+        out.add(AnimeRule.fromJson({
+          ...payload,
+          'name': (row['name'] ?? '').toString(),
+          'enabled': (row['enabled'] as int?) == 1,
+          'origin': (row['origin'] ?? '').toString(),
+          'version': (row['version'] ?? '').toString(),
+        }));
       } catch (_) {
         // 规则损坏不阻塞整批加载。
       }
@@ -509,7 +612,12 @@ class AppDatabase {
   }
 
   Future<void> deleteAnimeRule(String name) async {
-    await _db.delete('anime_rules', where: 'id = ?', whereArgs: [name]);
+    // 老版本可能用 r1/r2 等 id 存规则，删除时 id 与 name 都要匹配。
+    await _db.delete(
+      'anime_rules',
+      where: 'id = ? OR name = ?',
+      whereArgs: [name, name],
+    );
   }
 
   // ---------- LX 音源 ----------
@@ -594,70 +702,5 @@ class AppDatabase {
       durationMs: (r['duration_ms'] ?? 0) as int,
       status: (r['status'] ?? 'watching') as String,
     );
-  }
-
-  Future<void> addFavorite(MediaFavorite fav) async {
-    await _db.insert(
-      'media_favorites',
-      {
-        'kind': mediaKindName(fav.kind),
-        'media_id': fav.mediaId,
-        'title': fav.title,
-        'cover': fav.cover,
-        'payload': jsonEncode(fav.payload),
-        'created_at': DateTime.now().millisecondsSinceEpoch / 1000.0,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
-  Future<void> removeFavorite(MediaKind kind, String mediaId) async {
-    await _db.delete(
-      'media_favorites',
-      where: 'kind = ? AND media_id = ?',
-      whereArgs: [mediaKindName(kind), mediaId],
-    );
-  }
-
-  Future<List<MediaFavorite>> loadFavorites(MediaKind kind) async {
-    final rows = await _db.query(
-      'media_favorites',
-      where: 'kind = ?',
-      whereArgs: [mediaKindName(kind)],
-      orderBy: 'created_at DESC',
-    );
-    return rows
-        .map((r) => MediaFavorite(
-              kind: kind,
-              mediaId: r['media_id'] as String,
-              title: (r['title'] ?? '') as String,
-              cover: (r['cover'] ?? '') as String,
-            ))
-        .toList();
-  }
-
-  Future<void> addSearchHistory(MediaKind kind, String keyword) async {
-    await _db.insert(
-      'search_history',
-      {
-        'kind': mediaKindName(kind),
-        'keyword': keyword,
-        'searched_at': DateTime.now().millisecondsSinceEpoch / 1000.0,
-      },
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
-  }
-
-  Future<List<String>> loadSearchHistory(MediaKind kind,
-      {int limit = 12}) async {
-    final rows = await _db.query(
-      'search_history',
-      columns: ['keyword'],
-      where: 'kind = ?',
-      whereArgs: [mediaKindName(kind)],
-      orderBy: 'searched_at DESC',
-      limit: limit,
-    );
-    return rows.map((r) => r['keyword'] as String).toList();
   }
 }

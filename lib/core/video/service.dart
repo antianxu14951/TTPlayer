@@ -9,6 +9,7 @@ import '../db/app_database.dart';
 import '../db/settings_store.dart';
 import '../models/media.dart';
 import '../net/http_client.dart';
+import 'catalog_cache.dart';
 import 'cms.dart';
 import 'grouping.dart';
 
@@ -71,8 +72,6 @@ class VideoSearchController extends Notifier<VideoSearchState> {
     _filterAdult = filterAdult;
     _generation++;
     final gen = _generation;
-
-    await db.addSearchHistory(MediaKind.video, keyword);
     final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
     _sources = (await db.loadVideoSources())
         .where((s) =>
@@ -236,42 +235,191 @@ final videoSearchProvider =
     NotifierProvider<VideoSearchController, VideoSearchState>(
         VideoSearchController.new);
 
-/// 首页推荐：取若干健康采集源的「最新」集合（ac=videolist 不带 wd），
-/// 跨源聚合成卡片组。失败源静默跳过，整批有超时死线，不阻塞主界面。
-final videoRecommendProvider = FutureProvider<List<VideoGroup>>((ref) async {
-  final db = AppDatabase.instance;
-  final settings = ref.watch(settingsProvider).value;
-  final timeoutMs = settings?.videoSourceTimeoutMs ?? 10000;
-  final filterAdult = settings?.videoFilterAdult ?? true;
-  final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
-  final sources = (await db.loadVideoSources())
-      .where((s) =>
-          s.enabled &&
-          !(s.isAdult && filterAdult) &&
-          (s.disabledUntil < now))
-      .take(6) // 只取前 6 个源，控制首屏加载与请求量
-      .toList();
-  if (sources.isEmpty) return const [];
+// ---------------------------------------------------------------------------
+// 视频目录：缓存优先 + 每日更新；分类直接使用条目自带的 category 字段。
+// ---------------------------------------------------------------------------
 
-  final lists = await Future.wait(sources.map((s) async {
-    try {
-      final sep = s.url.contains('?') ? '&' : '?';
-      final resp = await http
-          .get('${s.url}${sep}ac=videolist&pg=1')
-          .timeout(Duration(milliseconds: timeoutMs));
-      return parseSearchList(resp.data, s.id, filterAdult: filterAdult);
-    } catch (_) {
-      return <MediaItem>[];
-    }
-  }));
+const String kVideoCatalogKey = 'latest';
 
-  final all = <MediaItem>[];
-  for (final list in lists) {
-    all.addAll(list);
+/// 从条目 category 字段（CMS type_name）统计出的分类。
+class VideoCategoryInfo {
+  const VideoCategoryInfo({
+    required this.key,
+    required this.label,
+    required this.count,
+  });
+
+  /// 分类键与展示名都直接用数据里的类型名，不再做人为映射。
+  final String key;
+  final String label;
+  final int count;
+}
+
+/// 目录状态：[items] 来自缓存或最新网络结果，[refreshing] 表示后台更新中。
+class VideoCatalog {
+  const VideoCatalog({
+    this.items = const <MediaItem>[],
+    this.updatedAt = 0,
+    this.refreshing = false,
+  });
+
+  final List<MediaItem> items;
+  final double updatedAt;
+  final bool refreshing;
+
+  VideoCatalog copyWith({
+    List<MediaItem>? items,
+    double? updatedAt,
+    bool? refreshing,
+  }) {
+    return VideoCatalog(
+      items: items ?? this.items,
+      updatedAt: updatedAt ?? this.updatedAt,
+      refreshing: refreshing ?? this.refreshing,
+    );
   }
-  final groups = aggregateResults(all);
-  // 推荐按源数量优先（多源影片更热门），再按集数文案完整度排序。
-  return groups.take(24).toList();
+
+  /// 按数据自带的 category 字段统计所有类型，数量多的排前面。
+  List<VideoCategoryInfo> categories() {
+    final counts = <String, int>{};
+    for (final item in items) {
+      final c = item.category.trim();
+      if (c.isEmpty) continue;
+      counts[c] = (counts[c] ?? 0) + 1;
+    }
+    final list = counts.entries
+        .map((e) => VideoCategoryInfo(key: e.key, label: e.key, count: e.value))
+        .toList();
+    list.sort((a, b) {
+      final byCount = b.count.compareTo(a.count);
+      return byCount != 0 ? byCount : a.label.compareTo(b.label);
+    });
+    return list;
+  }
+
+  List<MediaItem> itemsOf(String category) =>
+      items.where((e) => e.category.trim() == category).toList();
+}
+
+/// 目录控制器：先给出缓存，缓存过期时再后台刷新并写回数据库。
+class VideoCatalogController extends AsyncNotifier<VideoCatalog> {
+  bool _refreshing = false;
+  bool _disposed = false;
+  VideoCatalog _last = const VideoCatalog();
+
+  @override
+  Future<VideoCatalog> build() async {
+    ref.onDispose(() => _disposed = true);
+    final entry =
+        await AppDatabase.instance.loadVideoCatalog(kVideoCatalogKey);
+    final catalog = VideoCatalog(
+      items: entry?.items ?? const <MediaItem>[],
+      updatedAt: entry?.updatedAt ?? 0,
+    );
+    _last = catalog;
+    // 微任务里再触发刷新，避免 build 尚未完成时触碰 state。
+    if (entry == null || entry.items.isEmpty || !entry.isToday()) {
+      unawaited(Future.microtask(() => refresh(force: true)));
+    }
+    return catalog;
+  }
+
+  /// [force] 用于用户手动刷新：即使当天缓存也算过期。
+  Future<void> refresh({bool force = false}) async {
+    if (_refreshing) return;
+    if (!force) {
+      final cached =
+          await AppDatabase.instance.loadVideoCatalog(kVideoCatalogKey);
+      if (cached != null && cached.items.isNotEmpty && cached.isToday()) {
+        return;
+      }
+    }
+    _refreshing = true;
+    _setRefreshing(true);
+    try {
+      final items = await _fetchLatest();
+      if (items.isEmpty) return; // 拉取失败保留旧缓存，不写空数据。
+      final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
+      await AppDatabase.instance.saveVideoCatalog(VideoCatalogEntry(
+        key: kVideoCatalogKey,
+        items: items,
+        updatedAt: now,
+      ));
+      _last = VideoCatalog(items: items, updatedAt: now);
+      if (!_disposed) state = AsyncData(_last);
+    } finally {
+      _refreshing = false;
+      _setRefreshing(false);
+    }
+  }
+
+  /// 用字段记录最新状态，避免 build 期间读取尚未初始化的 state。
+  void _setRefreshing(bool value) {
+    if (_disposed) return;
+    _last = _last.copyWith(refreshing: value);
+    state = AsyncData(_last);
+  }
+
+  /// 从健康源并发抓最新两页，供推荐与分类共用。
+  Future<List<MediaItem>> _fetchLatest() async {
+    final settings = ref.read(settingsProvider).value;
+    final timeoutMs = settings?.videoSourceTimeoutMs ?? 10000;
+    final filterAdult = settings?.videoFilterAdult ?? true;
+    final now = DateTime.now().millisecondsSinceEpoch / 1000.0;
+    final sources = (await AppDatabase.instance.loadVideoSources())
+        .where((s) =>
+            s.enabled &&
+            !(s.isAdult && filterAdult) &&
+            (s.disabledUntil < now))
+        .take(6)
+        .toList();
+    if (sources.isEmpty) return const <MediaItem>[];
+
+    final lists = await Future.wait(sources.map((s) async {
+      final items = <MediaItem>[];
+      for (final page in const [1, 2]) {
+        try {
+          final sep = s.url.contains('?') ? '&' : '?';
+          final resp = await http
+              .get('${s.url}${sep}ac=videolist&pg=$page')
+              .timeout(Duration(milliseconds: timeoutMs));
+          items.addAll(
+              parseSearchList(resp.data, s.id, filterAdult: filterAdult));
+        } catch (_) {
+          // 单页失败不影响其它源 / 页。
+        }
+      }
+      return items;
+    }));
+    return [for (final list in lists) ...list];
+  }
+}
+
+final videoCatalogProvider =
+    AsyncNotifierProvider<VideoCatalogController, VideoCatalog>(
+        VideoCatalogController.new);
+
+/// 推荐：从缓存/最新目录聚合取前 24 部（多源命中优先）。
+final videoRecommendProvider = Provider<List<VideoGroup>>((ref) {
+  final catalog = ref.watch(videoCatalogProvider).valueOrNull;
+  if (catalog == null || catalog.items.isEmpty) return const <VideoGroup>[];
+  return aggregateResults(catalog.items).take(24).toList();
+});
+
+/// 分类列表：直接取数据里 category 字段的全部取值。
+final videoCategoriesProvider = Provider<List<VideoCategoryInfo>>((ref) {
+  return ref.watch(videoCatalogProvider).valueOrNull?.categories() ??
+      const <VideoCategoryInfo>[];
+});
+
+/// 某分类的片单：按 category 字段过滤后聚合。
+final videoCategoryItemsProvider =
+    Provider.family<List<VideoGroup>, String>((ref, key) {
+  final catalog = ref.watch(videoCatalogProvider).valueOrNull;
+  if (catalog == null) return const <VideoGroup>[];
+  final items = catalog.itemsOf(key);
+  if (items.isEmpty) return const <VideoGroup>[];
+  return aggregateResults(items).take(48).toList();
 });
 
 /// 观看历史：读本地 video_history 表（由播放链路写入）。

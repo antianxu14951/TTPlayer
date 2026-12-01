@@ -1,5 +1,6 @@
 /// 三模式外壳：音乐 / 视频 / 动漫 顶部胶囊切换 + 逐页切换动画。
 library;
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -7,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/db/settings_store.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/update/update_providers.dart';
+import '../../core/update/version.dart';
 import '../anime/anime_view.dart';
 import '../music/music_view.dart';
 import '../settings/settings_page.dart';
@@ -50,9 +53,39 @@ class AppShell extends ConsumerStatefulWidget {
 }
 
 class _AppShellState extends ConsumerState<AppShell> {
+  /// 会话内只提示一次：启动检查可能在用户操作任意页面时才有结果。
+  bool _updateHintShown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 应用更新检查放首帧之后：不阻塞窗口出现，失败也完全静默。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(ref.read(appUpdateProvider.notifier).autoCheck());
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final mode = ref.watch(activeModeProvider);
+    // 发现新版本只给一条可忽略的提示，绝不打断播放（旧 update.py 是
+    // 启动即强制升级，用户没有选择权，这里刻意不做成弹窗）。
+    ref.listen<AppUpdateState>(appUpdateProvider, (previous, next) {
+      final info = next.info;
+      if (info == null || _updateHintShown) return;
+      _updateHintShown = true;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text('发现新版本 ${info.tag}'),
+          duration: const Duration(seconds: 6),
+          action: SnackBarAction(
+            label: '查看',
+            onPressed: () => openSettingsSheet(context),
+          ),
+        ),
+      );
+    });
     return Scaffold(
       body: Column(
         children: [
@@ -72,6 +105,47 @@ class _AppShellState extends ConsumerState<AppShell> {
                 ),
               ),
             ),
+          ),
+          // 版权栏：固定在最下方，任何模式/任何页面状态下都常驻可见。
+          const _FooterBar(),
+        ],
+      ),
+    );
+  }
+}
+
+/// 固定版权栏：细条不占空间，左侧合规声明（可截断），右侧版本号。
+class _FooterBar extends StatelessWidget {
+  const _FooterBar();
+
+  static const _compliance =
+      '正版平台不易，请尊重版权，支持正版。本项目仅供技术交流，不接受任何商业'
+      '（包括但不限于广告等）合作及捐赠。禁止以任何方式售卖或转售代码以及打包文件。';
+
+  @override
+  Widget build(BuildContext context) {
+    final c = ttColors(context);
+    return Container(
+      height: 26,
+      decoration: BoxDecoration(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        border: Border(top: BorderSide(color: c.border)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _compliance,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+          ),
+          const SizedBox(width: 16),
+          Text(
+            '© 2026 TT播放器 · $kAppVersionString',
+            style: TextStyle(fontSize: 11, color: c.muted),
           ),
         ],
       ),
@@ -163,23 +237,26 @@ class _TopBar extends ConsumerWidget {
           IconButton(
             tooltip: '设置',
             icon: const Icon(Icons.settings_outlined, size: 22),
-            onPressed: () => _openSettings(context),
+            onPressed: () => openSettingsSheet(context),
           ),
         ],
       ),
     );
   }
+}
 
-  void _openSettings(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.85,
-        child: const SettingsSheet(),
-      ),
-    );
-  }
+/// 设置入口：底部弹层承载设置页。
+///
+/// 提成顶层函数是为了让启动时的"发现新版本"提示也能直接打开它。
+void openSettingsSheet(BuildContext context) {
+  showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    builder: (_) => SizedBox(
+      height: MediaQuery.of(context).size.height * 0.85,
+      child: const SettingsSheet(),
+    ),
+  );
 }
 
 /// 设置入口（底部弹层承载设置页）。
@@ -218,6 +295,23 @@ class _BrandBadge extends StatelessWidget {
             fontWeight: FontWeight.w700,
             color: c.muted,
             letterSpacing: 0.5,
+          ),
+        ),
+        const SizedBox(width: 6),
+        // 左上角品牌旁的小号版本徽章，与窗口标题一致。
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(
+            color: c.accentTint,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            kAppVersionString,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: c.accent,
+            ),
           ),
         ),
       ],

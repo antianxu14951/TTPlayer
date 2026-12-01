@@ -8,7 +8,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -229,14 +228,3 @@ class ProxyServer {
 /// 全局单例代理（播放链路共用）。
 final ProxyServer proxyServer = ProxyServer();
 
-/// 无发送缓冲写保护（对应 Python 的 _SilentWriter 思路，Dart 里
-/// socket 错误直接被上层 catch，这里仅保留语义占位）。
-class SilentWriter {
-  const SilentWriter._();
-  static Future<void> writeBytes(
-      Socket socket, Uint8List data) async {
-    try {
-      socket.add(data);
-    } catch (_) {}
-  }
-}

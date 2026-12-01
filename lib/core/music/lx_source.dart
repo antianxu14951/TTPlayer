@@ -121,6 +121,19 @@ class LxResolver {
 
   final Map<String, LxProcess> _processes = {};
 
+  /// 已成功 init 的源 id。脚本 id 由内容 SHA1 生成（不可变），进程常驻
+  /// 且只需 load 一次；init 失败的源不进集合，冷却期后自动重试。
+  final Set<String> _loadedIds = <String>{};
+
+  /// init 失败的源 -> 失败时间。冷却期内跳过，别让死源每次点播都白等
+  /// 20s 的 init 超时（与动漫 Bangumi `_bgmRetryAfter` 同一套路）。
+  static const _failCooldown = Duration(minutes: 10);
+  final Map<String, DateTime> _failedAt = <String, DateTime>{};
+
+  /// 上次取址成功的源 id，优先尝试 —— 可用源在 DB 里按名称排序常常
+  /// 排最后，没有这个字段用户每首歌都要等十几个失败源跑完。
+  String? _preferredId;
+
   String _nodePath() {
     final override = Platform.environment['TTPLAYER_NODE'];
     if (override != null && override.isNotEmpty) return override;
@@ -135,16 +148,40 @@ class LxResolver {
   }
 
   Future<Object?> resolveUrl(SearchHit hit, {String quality = '128k'}) async {
-    final sources =
-        await AppDatabase.instance.loadLxSources(enabledOnly: true);
+    final all = await AppDatabase.instance.loadLxSources(enabledOnly: true);
+    // 上次成功的源排最前（点歌的等待时间由它决定），其余按 DB 顺序。
+    final sources = <Map<String, Object?>>[
+      if (_preferredId != null)
+        ...all.where((s) => s['id'] == _preferredId),
+      ...all.where((s) => s['id'] != _preferredId),
+    ];
     Object? lastError;
     for (final src in sources) {
       final id = src['id'] as String? ?? '';
       final script = src['script'] as String? ?? '';
       if (id.isEmpty || script.isEmpty) continue;
+      final failedAt = _failedAt[id];
+      if (failedAt != null &&
+          DateTime.now().difference(failedAt) < _failCooldown) {
+        continue; // 冷却期内跳过死源
+      }
+      final proc = _processes.putIfAbsent(id, () => LxProcess(_nodePath()));
+      if (!_loadedIds.contains(id)) {
+        try {
+          await proc.load(script);
+          _loadedIds.add(id);
+          _failedAt.remove(id);
+        } catch (e) {
+          // init 失败：记冷却期 + 丢弃进程（可能停在半初始化状态）。
+          lastError = e;
+          _failedAt[id] = DateTime.now();
+          _loadedIds.remove(id);
+          await proc.dispose();
+          _processes.remove(id);
+          continue;
+        }
+      }
       try {
-        final proc = _processes.putIfAbsent(id, () => LxProcess(_nodePath()));
-        await proc.load(script);
         final info =
             Map<String, Object?>.from(hit.musicInfo['music_info'] as Map? ?? {});
         final result = await proc.call(
@@ -153,7 +190,10 @@ class LxResolver {
           {'type': quality, 'musicInfo': info},
         );
         final url = _extractUrl(result);
-        if (url != null && url.isNotEmpty) return url;
+        if (url != null && url.isNotEmpty) {
+          _preferredId = id;
+          return url;
+        }
       } catch (e) {
         lastError = e;
       }

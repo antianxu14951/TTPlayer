@@ -278,22 +278,43 @@ class VideoHistoryEntry extends Equatable {
   List<Object?> get props => [mediaId, episodeId, updatedAt];
 }
 
-/// 动漫收藏 / 视频收藏。
-class MediaFavorite extends Equatable {
-  const MediaFavorite({
-    required this.kind,
-    required this.mediaId,
-    required this.title,
+/// 动漫观看历史条目（对齐 VideoHistoryEntry：可从历史页直接续播）。
+class AnimeHistoryEntry extends Equatable {
+  const AnimeHistoryEntry({
+    required this.name,
+    required this.ruleName,
+    required this.sourceId,
     this.cover = '',
-    this.payload = const {},
+    this.episodeId = '',
+    this.episodeTitle = '',
+    this.episodeIndex = 0,
+    this.positionMs = 0,
+    this.durationMs = 0,
+    this.updatedAt = 0,
   });
 
-  final MediaKind kind;
-  final String mediaId;
-  final String title;
+  /// 番剧名（与规则名一起构成唯一键，跨集更新同一条记录）。
+  final String name;
+
+  /// 命中的规则名，续播时按名找回规则。
+  final String ruleName;
+
+  /// 分集请求参数（AnimeHit.sourceId）。
+  final String sourceId;
   final String cover;
-  final Map<String, Object?> payload;
+  final String episodeId;
+  final String episodeTitle;
+  final int episodeIndex;
+  final int positionMs;
+  final int durationMs;
+  final double updatedAt;
+
+  /// 观看进度百分比（0~100），无时长时返回 0。
+  double get progress => durationMs > 0
+      ? (positionMs / durationMs * 100).clamp(0.0, 100.0)
+      : 0.0;
 
   @override
-  List<Object?> get props => [kind, mediaId, title];
+  List<Object?> get props => [name, ruleName, episodeId, updatedAt];
 }
+

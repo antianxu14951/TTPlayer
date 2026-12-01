@@ -1,6 +1,12 @@
 /// Kazumi 兼容的动漫规则模型 —— 对应 Python 版 core/anime/rule.py。
 import 'package:equatable/equatable.dart';
 
+/// Kazumi 的 api 与旧版 jsonpath 都保留原值，由规则引擎统一归一化。
+String _normalizeMode(Object? raw) {
+  final v = raw?.toString() ?? '';
+  return (v == 'api' || v == 'jsonpath') ? v : 'xpath';
+}
+
 class AnimeRule extends Equatable {
   const AnimeRule({
     required this.name,
@@ -17,6 +23,8 @@ class AnimeRule extends Equatable {
     this.usePost = false,
     this.useWebview = false,
     this.useNativePlayer = true,
+    this.userAgent = '',
+    this.referer = '',
     this.httpHeaders = const {},
     this.searchApiConfig = const {},
     this.chapterApiConfig = const {},
@@ -35,15 +43,13 @@ class AnimeRule extends Equatable {
         searchResult: (j['searchResult'] ?? '') as String,
         chapterRoads: (j['chapterRoads'] ?? '') as String,
         chapterResult: (j['chapterResult'] ?? '') as String,
-        searchMode: ((j['searchMode'] ?? 'xpath') as String) == 'jsonpath'
-            ? 'jsonpath'
-            : 'xpath',
-        chapterMode: ((j['chapterMode'] ?? 'xpath') as String) == 'jsonpath'
-            ? 'jsonpath'
-            : 'xpath',
+        searchMode: _normalizeMode(j['searchMode']),
+        chapterMode: _normalizeMode(j['chapterMode']),
         usePost: (j['usePost'] ?? false) as bool,
         useWebview: (j['useWebview'] ?? false) as bool,
         useNativePlayer: (j['useNativePlayer'] ?? true) as bool,
+        userAgent: (j['userAgent'] ?? j['user_agent'] ?? '').toString(),
+        referer: (j['referer'] ?? '').toString(),
         httpHeaders:
             Map<String, Object?>.from((j['httpHeaders'] ?? const {}) as Map),
         searchApiConfig:
@@ -71,6 +77,8 @@ class AnimeRule extends Equatable {
   final bool usePost;
   final bool useWebview;
   final bool useNativePlayer;
+  final String userAgent;
+  final String referer;
   final Map<String, Object?> httpHeaders;
   final Map<String, Object?> searchApiConfig;
   final Map<String, Object?> chapterApiConfig;
@@ -93,6 +101,8 @@ class AnimeRule extends Equatable {
         'usePost': usePost,
         'useWebview': useWebview,
         'useNativePlayer': useNativePlayer,
+        'userAgent': userAgent,
+        'referer': referer,
         'httpHeaders': httpHeaders,
         'searchApiConfig': searchApiConfig,
         'chapterApiConfig': chapterApiConfig,
@@ -116,6 +126,8 @@ class AnimeRule extends Equatable {
         usePost: usePost,
         useWebview: useWebview,
         useNativePlayer: useNativePlayer,
+        userAgent: userAgent,
+        referer: referer,
         httpHeaders: httpHeaders,
         searchApiConfig: searchApiConfig,
         chapterApiConfig: chapterApiConfig,

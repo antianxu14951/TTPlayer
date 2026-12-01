@@ -265,7 +265,7 @@ class _SearchPage extends ConsumerStatefulWidget {
   ConsumerState<_SearchPage> createState() => _SearchPageState();
 }
 
-enum _HomeTab { recommend, history, search }
+enum _HomeTab { recommend, category, search, history }
 
 class _SearchPageState extends ConsumerState<_SearchPage> {
   final _controller = TextEditingController();
@@ -280,6 +280,9 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
   void _doSearch() {
     final kw = _controller.text.trim();
     if (kw.isEmpty) return;
+    // 搜索按钮已删、只留回车触发：回车不会走按钮的 disabled 判断，
+    // 这里自己挡一次，避免搜索中反复回车叠加请求。
+    if (ref.read(videoSearchProvider).searching) return;
     setState(() => _tab = _HomeTab.search);
     ref.read(videoSearchProvider.notifier).search(kw);
   }
@@ -295,31 +298,14 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _controller,
-                  decoration: const InputDecoration(
-                    hintText: '搜索影片（聚合全部采集源）',
-                    prefixIcon: Icon(Icons.search, size: 20),
-                  ),
-                  onSubmitted: (_) => _doSearch(),
-                ),
-              ),
-              const SizedBox(width: 10),
-              FilledButton.icon(
-                onPressed: state.searching ? null : _doSearch,
-                icon: state.searching
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white))
-                    : const Icon(Icons.search, size: 18),
-                label: const Text('搜索'),
-              ),
-            ],
+          // 搜索唯一入口 = 输入框回车（无独立按钮）。
+          TextField(
+            controller: _controller,
+            decoration: const InputDecoration(
+              hintText: '搜索影片（聚合全部采集源，按回车搜索）',
+              prefixIcon: Icon(Icons.search, size: 20),
+            ),
+            onSubmitted: (_) => _doSearch(),
           ),
           const SizedBox(height: 12),
           // 首页三 Tab：推荐 / 历史 / 搜索结果。
@@ -333,10 +319,10 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
               ),
               const SizedBox(width: 8),
               _TabChip(
-                label: '观看历史',
-                icon: Icons.history_rounded,
-                selected: _tab == _HomeTab.history,
-                onTap: () => setState(() => _tab = _HomeTab.history),
+                label: '分类',
+                icon: Icons.category_outlined,
+                selected: _tab == _HomeTab.category,
+                onTap: () => setState(() => _tab = _HomeTab.category),
               ),
               const SizedBox(width: 8),
               _TabChip(
@@ -345,13 +331,22 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
                 selected: _tab == _HomeTab.search,
                 onTap: () => setState(() => _tab = _HomeTab.search),
               ),
+              const SizedBox(width: 8),
+              _TabChip(
+                label: '观看历史',
+                icon: Icons.history_rounded,
+                selected: _tab == _HomeTab.history,
+                onTap: () => setState(() => _tab = _HomeTab.history),
+              ),
               const Spacer(),
-              if (_tab == _HomeTab.recommend)
+              if (_tab == _HomeTab.recommend || _tab == _HomeTab.category)
                 IconButton(
-                  tooltip: '刷新推荐',
+                  tooltip: _tab == _HomeTab.recommend ? '刷新推荐' : '刷新分类',
                   visualDensity: VisualDensity.compact,
                   icon: const Icon(Icons.refresh, size: 18),
-                  onPressed: () => ref.invalidate(videoRecommendProvider),
+                  onPressed: () => ref
+                      .read(videoCatalogProvider.notifier)
+                      .refresh(force: true),
                 ),
               if (_tab == _HomeTab.history)
                 IconButton(
@@ -386,6 +381,7 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
             child: switch (_tab) {
               _HomeTab.recommend =>
                 _RecommendGrid(onOpen: widget.onOpen),
+              _HomeTab.category => _CategoryBrowse(onOpen: widget.onOpen),
               _HomeTab.history => _HistoryGrid(onOpen: widget.onOpen),
               _HomeTab.search => state.groups.isEmpty
                   ? EmptyState(
@@ -457,7 +453,7 @@ class _TabChip extends StatelessWidget {
   }
 }
 
-/// 推荐网格：从采集源最新集合加载。
+/// 推荐网格：来自数据库缓存 / 最新目录，先读缓存，后台每日更新。
 class _RecommendGrid extends ConsumerWidget {
   const _RecommendGrid({required this.onOpen});
 
@@ -465,41 +461,132 @@ class _RecommendGrid extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final async = ref.watch(videoRecommendProvider);
-    return async.when(
-      loading: () => const Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(height: 14),
-            Text('正在加载推荐…', style: TextStyle(fontSize: 13)),
-          ],
-        ),
-      ),
-      error: (e, _) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.cloud_off_outlined, size: 40, color: Colors.grey),
-            const SizedBox(height: 12),
-            const Text('推荐加载失败', style: TextStyle(fontSize: 14)),
-            const SizedBox(height: 10),
-            OutlinedButton(
-              onPressed: () => ref.invalidate(videoRecommendProvider),
-              child: const Text('重试'),
+    final catalog = ref.watch(videoCatalogProvider);
+    final groups = ref.watch(videoRecommendProvider);
+    if (groups.isEmpty) {
+      if (catalog.isLoading) {
+        return const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 14),
+              Text('正在读取本地缓存…', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        );
+      }
+      return const EmptyState(
+        icon: Icons.auto_awesome_outlined,
+        title: '暂无推荐',
+        subtitle: '正在后台更新，或检查视频源是否启用后刷新重试',
+      );
+    }
+    return Stack(
+      children: [
+        _GroupGrid(groups: groups, onOpen: onOpen),
+        // 后台更新中只给一个小指示，不遮挡已缓存的内容。
+        if (catalog.valueOrNull?.refreshing ?? false)
+          const Positioned(
+            top: 0,
+            right: 4,
+            child: SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
             ),
-          ],
-        ),
-      ),
-      data: (groups) => groups.isEmpty
-          ? const EmptyState(
-              icon: Icons.auto_awesome_outlined,
-              title: '暂无推荐',
-              subtitle: '检查视频源是否启用后刷新重试',
-            )
-          : _GroupGrid(groups: groups, onOpen: onOpen),
+          ),
+      ],
     );
+  }
+}
+
+/// 分类浏览：分类直接来自数据里的 category 字段（CMS type_name）。
+class _CategoryBrowse extends ConsumerStatefulWidget {
+  const _CategoryBrowse({required this.onOpen});
+
+  final void Function(VideoGroup) onOpen;
+
+  @override
+  ConsumerState<_CategoryBrowse> createState() => _CategoryBrowseState();
+}
+
+class _CategoryBrowseState extends ConsumerState<_CategoryBrowse> {
+  String? _selectedKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final catalog = ref.watch(videoCatalogProvider);
+    final cats = ref.watch(videoCategoriesProvider);
+    if (cats.isEmpty) {
+      if (catalog.isLoading) {
+        return const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 14),
+              Text('正在读取本地缓存…', style: TextStyle(fontSize: 13)),
+            ],
+          ),
+        );
+      }
+      return const EmptyState(
+        icon: Icons.category_outlined,
+        title: '暂无可用分类',
+        subtitle: '正在后台更新，或检查视频源是否启用后刷新重试',
+      );
+    }
+    final key = _selectedKey != null && cats.any((c) => c.key == _selectedKey)
+        ? _selectedKey!
+        : cats.first.key;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          height: 40,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: cats.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 8),
+            itemBuilder: (context, i) {
+              final c = cats[i];
+              return _TabChip(
+                label: c.label,
+                icon: Icons.category_outlined,
+                selected: c.key == key,
+                onTap: () => setState(() => _selectedKey = c.key),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: _CategoryGrid(categoryKey: key, onOpen: widget.onOpen),
+        ),
+      ],
+    );
+  }
+}
+
+/// 单个分类的片单：从缓存目录按 category 字段过滤。
+class _CategoryGrid extends ConsumerWidget {
+  const _CategoryGrid({required this.categoryKey, required this.onOpen});
+
+  final String categoryKey;
+  final void Function(VideoGroup) onOpen;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final groups = ref.watch(videoCategoryItemsProvider(categoryKey));
+    if (groups.isEmpty) {
+      return EmptyState(
+        icon: Icons.category_outlined,
+        title: '暂无$categoryKey',
+        subtitle: '该分类在当前缓存中暂无内容，可刷新重试',
+      );
+    }
+    return _GroupGrid(groups: groups, onOpen: onOpen);
   }
 }
 

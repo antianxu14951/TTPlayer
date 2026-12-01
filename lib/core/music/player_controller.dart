@@ -14,17 +14,6 @@ import '../models/track.dart';
 
 enum PlaybackMode { listLoop, shuffle, singleLoop }
 
-PlaybackMode playbackModeFrom(String s) {
-  switch (s) {
-    case 'shuffle':
-      return PlaybackMode.shuffle;
-    case 'single_loop':
-      return PlaybackMode.singleLoop;
-    default:
-      return PlaybackMode.listLoop;
-  }
-}
-
 String playbackModeName(PlaybackMode m) {
   switch (m) {
     case PlaybackMode.shuffle:
@@ -165,15 +154,6 @@ class PlayerController extends Notifier<PlayerState> {
     await _playCurrent();
   }
 
-  Future<void> enqueue(Track track) async {
-    final queue = [...state.queue, track];
-    state = state.copyWith(queue: queue);
-    if (state.index < 0) {
-      state = state.copyWith(index: 0);
-      await _playCurrent();
-    }
-  }
-
   /// 追加到队列末尾并立即跳到该曲播放（搜索页点播用）。
   Future<void> enqueueAndPlay(Track track) async {
     final queue = [...state.queue, track];
@@ -302,18 +282,6 @@ class PlayerController extends Notifier<PlayerState> {
     }
   }
 
-  Future<void> disposePlayer() async {
-    final t = state.current;
-    if (t != null) {
-      await AppDatabase.instance.savePlaybackState(
-        playlistId: state.playlistId,
-        trackId: t.id,
-        positionMs: state.positionMs,
-        volume: state.volume,
-      );
-    }
-    await _player?.dispose();
-  }
 }
 
 final playerProvider =

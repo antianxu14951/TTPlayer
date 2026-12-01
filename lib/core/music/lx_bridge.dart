@@ -22,7 +22,10 @@ class LxScriptException implements Exception {
 class LxInited {
   LxInited(this.status, this.sources, this.meta);
   final bool status;
-  final List<Map<String, Object?>> sources;
+
+  /// 平台 id -> 能力表（name/type/actions/qualitys）。
+  /// LX 协议里 sources 是**对象**不是数组（`sources[kw] = {...}`）。
+  final Map<String, Map<String, Object?>> sources;
   final Map<String, String> meta;
 }
 
@@ -144,20 +147,43 @@ class LxProcess {
       if (_fatal) {
         throw LxScriptException(msg['message']?.toString() ?? '脚本异常');
       }
-      final data = (msg['data'] ?? const {}) as Map<String, Object?>;
+      // jsonDecode 出来的 Map 是 Map<String, dynamic>，而 `const {}` 兜底
+      // 字面量是 Map<dynamic, dynamic> —— 后者 `as Map<String, Object?>`
+      // 运行时必炸（泛型实参不匹配）。统一走 Map.from 复制，别裸 cast。
+      final dataObj = msg['data'];
+      final data = dataObj is Map
+          ? Map<String, Object?>.from(dataObj)
+          : const <String, Object?>{};
       final status = (data['status'] ?? true) == true;
       if (!status) {
         throw LxScriptException(data['message']?.toString() ?? '脚本初始化失败');
       }
-      final sources = (data['sources'] as List? ?? const [])
-          .whereType<Map>()
-          .map((s) => Map<String, Object?>.from(s))
-          .toList();
-      final metaRaw = (data['meta'] ?? const {}) as Map<String, Object?>;
+      // ⚠️ 协议里 sources 是「平台 id -> 能力表」的对象（脚本源码
+      // `const sources = {}; sources[p] = {...}`），不是数组。
+      // 之前按 List 强转，19 个音源 init 全灭、试听全挂 —— 教训：
+      // 跨进程协议字段先看宿主/脚本的真实形状再写 cast。
+      final rawSources = data['sources'];
+      final Map<String, Map<String, Object?>> sources;
+      if (rawSources is Map) {
+        sources = rawSources.map((k, v) => MapEntry(
+            k.toString(),
+            v is Map ? Map<String, Object?>.from(v) : <String, Object?>{}));
+      } else if (rawSources is List) {
+        // 数组形状兜底（个别脚本变体），按每项的 id 键入。
+        sources = {
+          for (final s in rawSources.whereType<Map>())
+            (s['id'] ?? '').toString(): Map<String, Object?>.from(s),
+        }..removeWhere((k, _) => k.isEmpty);
+      } else {
+        sources = const {};
+      }
+      final metaObj = data['meta'];
+      final metaRaw =
+          metaObj is Map ? Map<String, Object?>.from(metaObj) : const <String, Object?>{};
       return LxInited(
         status,
         sources,
-        metaRaw.map((k, v) => MapEntry(k, v.toString())),
+        metaRaw.map((k, v) => MapEntry(k.toString(), v.toString())),
       );
     } on TimeoutException {
       throw LxScriptException('脚本未返回初始化信息（接口不可达或脚本不兼容）');

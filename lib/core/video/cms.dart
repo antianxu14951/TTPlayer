@@ -200,18 +200,6 @@ List<Episode> pickBestLine(List<Episode> episodes) {
   return (item, lineNames, pickBestLine(episodes));
 }
 
-/// 从详情页 HTML / JS 提取 m3u8（vod_play_url 为空的兜底）。
-String extractM3u8FromText(String text, {String baseUrl = ''}) {
-  final candidates = _m3u8Re.allMatches(text).map((m) => m.group(0)!).toList();
-  if (candidates.isEmpty) return '';
-  final absolute = candidates.where((u) => u.toLowerCase().startsWith('http'));
-  var chosen = absolute.isNotEmpty ? absolute.first : candidates.first;
-  if (!chosen.toLowerCase().startsWith('http') && baseUrl.isNotEmpty) {
-    chosen = Uri.tryParse(baseUrl)?.resolve(chosen).toString() ?? chosen;
-  }
-  return _html.convert(chosen).replaceAll('\\/', '/');
-}
-
 /// 详情页 HTML 兜底 → 分集列表。
 List<Episode> parseDetailPageHtml(
     String pageHtml, String detailUrl, String mediaId) {

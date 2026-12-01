@@ -8,12 +8,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'core/anime/rule_bundle.dart';
+import 'core/anime/rule_updater.dart';
 import 'core/db/app_database.dart';
 import 'core/db/settings_store.dart';
 import 'core/music/lx_source.dart';
 import 'core/net/proxy_server.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/palette.dart';
+import 'core/update/version.dart';
 import 'core/video/source_bundle.dart';
 import 'ui/shell/app_shell.dart';
 import 'ui/shell/background_layer.dart';
@@ -25,7 +28,8 @@ Future<void> main() async {
   await windowManager.ensureInitialized();
   const windowOptions = WindowOptions(
     size: Size(1280, 820),
-    title: 'TT播放器',
+    // 标题带版本号：kAppVersionString 由 tool/bump.dart 随发版统一更新。
+    title: 'TT播放器 $kAppVersionString',
     center: true,
     backgroundColor: Colors.transparent,
     titleBarStyle: TitleBarStyle.normal,
@@ -38,6 +42,11 @@ Future<void> main() async {
   });
 
   await AppDatabase.initialize();
+  // Kazumi 规则是内置资产，同步是纯本地 IO，先导入再进入 UI 避免搜索空窗。
+  await syncBundledAnimeRules();
+  // 在线增量更新放后台：受「自动检查更新」开关控制，并按 6 小时节流，
+  // 失败静默（用户没主动点，不该被弹窗打扰）。
+  unawaited(autoCheckAnimeRuleUpdate());
   // 本地代理、LX 音源脚本、sources/video 采集源订阅均不阻塞 UI。
   unawaited(proxyServer.start());
   unawaited(bootstrapLxSources());
@@ -60,7 +69,7 @@ class TTPlayerApp extends ConsumerWidget {
     final settings = ref.watch(settingsProvider);
     final palette = paletteById(settings.value?.theme ?? 'daylight');
     return MaterialApp(
-      title: 'TT播放器',
+      title: 'TT播放器 $kAppVersionString',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(palette),
       builder: (context, child) {
