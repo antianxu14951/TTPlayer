@@ -192,4 +192,100 @@ void main() {
       expect(info.year, isEmpty);
     });
   });
+
+  group('Kitsu 兜底（AniList 对中文名索引为空时的封面来源）', () {
+    Map<String, Object?> kitsu({
+      required String id,
+      Map<String, String> titles = const {
+        'en_jp': 'Sousou no Frieren',
+        'ja_jp': '葬送のフリーレン',
+        'zh_cn': '葬送的芙莉莲',
+      },
+      List<Object?> synonyms = const [],
+      String poster = 'https://media.kitsu.app/anime/x/poster_image/medium-x.jpg',
+      String rating = '88.85',
+      String startDate = '2023-09-29',
+      String synopsis = '<br>Synopsis <i>text</i>',
+    }) =>
+        {
+          'data': [
+            {
+              'id': id,
+              'attributes': {
+                'titles': titles,
+                'synonyms': synonyms,
+                'posterImage': {'medium': poster, 'original': poster},
+                'coverImage': {'original': 'https://media.kitsu.app/cov.jpg'},
+                'averageRating': rating,
+                'startDate': startDate,
+                'synopsis': synopsis,
+              },
+            },
+          ],
+        };
+
+    test('取 zh_cn 命中 + 海报 + 百分制评分折 10 分制 + synopsis 去 HTML', () {
+      final info = parseKitsuSearch(kitsu(id: '46474'), fallbackName: '葬送的芙莉莲');
+      expect(info, isNotNull);
+      expect(info!.name, '葬送的芙莉莲');
+      expect(info.altName, '葬送のフリーレン', reason: '副标题优先日文原名');
+      expect(info.cover, 'https://media.kitsu.app/anime/x/poster_image/medium-x.jpg');
+      expect(info.score, closeTo(8.885, 0.001), reason: '88.85 百分制折 10 分制');
+      expect(info.date, '2023-09-29');
+      expect(info.year, '2023');
+      expect(info.summary, 'Synopsis text', reason: 'HTML 标签被清掉');
+    });
+
+    test('候选打分：标题精确相等的条目优先于排序第一条', () {
+      final raw = {
+        'data': [
+          {
+            'attributes': {
+              'titles': {'en_jp': 'Frieren Special'},
+              'posterImage': {'medium': 'https://media.kitsu.app/a.jpg'},
+              'averageRating': '70',
+            },
+          },
+          {
+            'attributes': {
+              'titles': {'zh_cn': '葬送的芙莉莲', 'en_jp': 'Sousou no Frieren'},
+              'posterImage': {'medium': 'https://media.kitsu.app/b.jpg'},
+              'averageRating': '88.85',
+            },
+          },
+        ],
+      };
+      final info = parseKitsuSearch(raw, fallbackName: '葬送的芙莉莲');
+      expect(info!.cover, 'https://media.kitsu.app/b.jpg');
+    });
+
+    test('海报缺失时回退 coverImage；rating 坏值记 0；空数据返回 null', () {
+      final raw = {
+        'data': [
+          {
+            'attributes': {
+              'titles': {'en_jp': 'X'},
+              'coverImage': {'original': 'https://media.kitsu.app/c.jpg'},
+              'averageRating': 'bad',
+            },
+          },
+        ],
+      };
+      final info = parseKitsuSearch(raw, fallbackName: 'X');
+      expect(info!.cover, 'https://media.kitsu.app/c.jpg');
+      expect(info.score, 0);
+      expect(parseKitsuSearch({'data': []}, fallbackName: 'x'), isNull);
+      expect(parseKitsuSearch('not json', fallbackName: 'x'), isNull);
+      expect(parseKitsuSearch(null, fallbackName: 'x'), isNull);
+    });
+
+    test('响应体是 JSON 字符串也能解析', () {
+      final info = parseKitsuSearch(
+        jsonEncode(kitsu(id: '46474')),
+        fallbackName: '葬送的芙莉莲',
+      );
+      expect(info, isNotNull);
+      expect(info!.score, closeTo(8.885, 0.001));
+    });
+  });
 }

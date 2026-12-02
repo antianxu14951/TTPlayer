@@ -17,6 +17,7 @@ import '../../core/video/grouping.dart';
 import '../../core/video/service.dart';
 import '../shell/watch_bar.dart';
 import '../shell/window_state.dart';
+import '../common/search_history_bar.dart';
 import '../common/widgets.dart';
 
 String _formatMs(int ms) {
@@ -270,11 +271,13 @@ enum _HomeTab { recommend, category, search, history }
 
 class _SearchPageState extends ConsumerState<_SearchPage> {
   final _controller = TextEditingController();
+  final _focus = FocusNode();
   _HomeTab _tab = _HomeTab.recommend;
 
   @override
   void dispose() {
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -284,6 +287,9 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
     // 搜索按钮已删、只留回车触发：回车不会走按钮的 disabled 判断，
     // 这里自己挡一次，避免搜索中反复回车叠加请求。
     if (ref.read(videoSearchProvider).searching) return;
+    // 收起搜索历史下拉面板；记录历史（去重置顶 + 裁剪）。
+    _focus.unfocus();
+    unawaited(SearchHistoryStore.of('video').add(kw));
     setState(() => _tab = _HomeTab.search);
     ref.read(videoSearchProvider.notifier).search(kw);
   }
@@ -299,14 +305,23 @@ class _SearchPageState extends ConsumerState<_SearchPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 搜索唯一入口 = 输入框回车（无独立按钮）。
-          TextField(
-            controller: _controller,
-            decoration: const InputDecoration(
-              hintText: '搜索影片（聚合全部采集源，按回车搜索）',
-              prefixIcon: Icon(Icons.search, size: 20),
+          // 搜索历史下拉：聚焦输入框弹出，失焦/Esc/选中收起。
+          SearchHistoryDropdown(
+            scope: 'video',
+            focusNode: _focus,
+            onSearch: (kw) {
+              _controller.text = kw;
+              _doSearch();
+            },
+            child: TextField(
+              controller: _controller,
+              focusNode: _focus,
+              decoration: const InputDecoration(
+                hintText: '搜索影片（聚合全部采集源，按回车搜索）',
+                prefixIcon: Icon(Icons.search, size: 20),
+              ),
+              onSubmitted: (_) => _doSearch(),
             ),
-            onSubmitted: (_) => _doSearch(),
           ),
           const SizedBox(height: 12),
           // 首页三 Tab：推荐 / 历史 / 搜索结果。

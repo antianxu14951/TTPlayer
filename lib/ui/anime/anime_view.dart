@@ -27,6 +27,7 @@ import '../../core/db/settings_store.dart';
 import '../../core/models/anime_rule.dart';
 import '../../core/models/media.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/search_history_bar.dart';
 import '../common/widgets.dart';
 import '../shell/background_layer.dart';
 import '../shell/watch_bar.dart';
@@ -1742,12 +1743,14 @@ class _AnimeHome extends ConsumerStatefulWidget {
 
 class _AnimeHomeState extends ConsumerState<_AnimeHome> {
   final _controller = TextEditingController();
+  final _focus = FocusNode();
   String _lastQuery = '';
   bool _refreshing = false;
 
   @override
   void dispose() {
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -1758,6 +1761,9 @@ class _AnimeHomeState extends ConsumerState<_AnimeHome> {
     // 这里再挡一次，避免搜索中反复回车叠加请求。
     if (ref.read(animeSearchProvider).searching) return;
     _lastQuery = kw;
+    // 收起搜索历史下拉面板；记录历史（去重置顶 + 裁剪）。
+    _focus.unfocus();
+    unawaited(SearchHistoryStore.of('anime').add(kw));
     widget.onTab(_HomeTab.search);
     ref.read(animeSearchProvider.notifier).search(kw);
   }
@@ -1773,14 +1779,23 @@ class _AnimeHomeState extends ConsumerState<_AnimeHome> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 搜索唯一入口 = 输入框回车（无独立按钮）。
-          TextField(
-            controller: _controller,
-            decoration: const InputDecoration(
-              hintText: '搜索番剧（聚合全部规则，按回车搜索）',
-              prefixIcon: Icon(Icons.search, size: 20),
+          // 搜索历史下拉：聚焦输入框弹出，失焦/Esc/选中收起。
+          SearchHistoryDropdown(
+            scope: 'anime',
+            focusNode: _focus,
+            onSearch: (kw) {
+              _controller.text = kw;
+              _doSearch();
+            },
+            child: TextField(
+              controller: _controller,
+              focusNode: _focus,
+              decoration: const InputDecoration(
+                hintText: '搜索番剧（聚合全部规则，按回车搜索）',
+                prefixIcon: Icon(Icons.search, size: 20),
+              ),
+              onSubmitted: (_) => _doSearch(),
             ),
-            onSubmitted: (_) => _doSearch(),
           ),
           const SizedBox(height: 12),
           // 四 Tab：推荐 / 分类 / 搜索结果 / 观看历史（历史在最右，与视频一致）。
@@ -1906,6 +1921,11 @@ class _AnimeHomeState extends ConsumerState<_AnimeHome> {
     );
   }
 
+  /// 搜索结果：与推荐/分类页**同一套封面卡片网格**（用户要求一致）。
+  ///
+  /// AnimeHit 本身没有封面，封面与评分按番名走 fetchAnimeInfo
+  /// （Bangumi→AniList，与详情页同一条链路），会话级缓存 + 并发闸门，
+  /// 拿不到就显示与规则兜底命中同款的占位封面，不阻塞列表。
   Widget _buildSearchResults(
       AnimeState state, ThemeData theme, TTColors c) {
     if (state.error.isNotEmpty && state.results.isEmpty && !state.searching) {
@@ -1950,34 +1970,135 @@ class _AnimeHomeState extends ConsumerState<_AnimeHome> {
     }
     final entries = grouped.entries.toList();
 
-    return ListView.builder(
+    return GridView.builder(
+      padding: const EdgeInsets.only(top: 6, bottom: 20),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: 190,
+        mainAxisSpacing: 14,
+        crossAxisSpacing: 14,
+        childAspectRatio: 0.62,
+      ),
       itemCount: entries.length,
       itemBuilder: (context, i) {
         final name = entries[i].key;
         final hits = entries[i].value;
-        final rules = hits.map((h) => h.rule.name).toList();
-        return ListTile(
-          leading: Icon(
-            Icons.animation_outlined,
-            size: 22,
-            color: c.accent,
-          ),
-          title: Text(
-            name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text(
-            '${rules.length} 个来源 · ${rules.join('、')}',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: theme.textTheme.bodySmall,
-          ),
-          trailing: const Icon(Icons.chevron_right, size: 18),
+        return _SearchResultCard(
+          name: name,
+          sourceCount: hits.length,
+          rulesText: hits.map((h) => h.rule.name).join('、'),
           onTap: () => widget.onOpenHit(hits.first),
         );
       },
+    );
+  }
+}
+
+/// 搜索结果卡片：与推荐页 _RecommendCard 同视觉语言
+/// （封面 + 左上评分红章 + 右上黑章 + 标题 + 副标题），
+/// 黑章内容换成「N 源」，副标题是命中规则列表。
+class _SearchResultCard extends ConsumerWidget {
+  const _SearchResultCard({
+    required this.name,
+    required this.sourceCount,
+    required this.rulesText,
+    required this.onTap,
+  });
+
+  final String name;
+  final int sourceCount;
+  final String rulesText;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final c = ttColors(context);
+    final info = ref.watch(searchInfoProvider(name)).value;
+    final cover = info?.cover ?? '';
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: cover.isNotEmpty
+                        ? CoverImage(source: cover, radius: 12)
+                        : Container(
+                            // 信息还没回来/查不到：与规则兜底命中同款占位封面。
+                            decoration: BoxDecoration(
+                              color: c.surfaceAlt,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            alignment: Alignment.center,
+                            child: Icon(Icons.animation_outlined,
+                                size: 36, color: c.muted),
+                          ),
+                  ),
+                  if ((info?.score ?? 0) > 0)
+                    Positioned(
+                      left: 6,
+                      top: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF5513A),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          info!.score.toStringAsFixed(1),
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    right: 6,
+                    top: 6,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '$sourceCount 源',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleSmall?.copyWith(fontSize: 13),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              '$sourceCount 个来源 · $rulesText',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: c.muted),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -2447,3 +2568,55 @@ class _AnimeHistoryCard extends StatelessWidget {
   }
 }
 
+
+/// 番名 → 番剧信息（封面/评分）的会话级缓存与去重在飞请求。
+///
+/// 搜索结果网格每张卡都要按番名查一次 Bangumi/AniList；没有这层的话，
+/// 滚动网格时 autoDispose provider 反复重建就是反复打网络。
+final Map<String, AnimeInfo?> _searchInfoCache = <String, AnimeInfo?>{};
+final Map<String, Future<AnimeInfo?>> _searchInfoInflight =
+    <String, Future<AnimeInfo?>>{};
+
+/// 并发闸门：一次聚合搜索可能归并出几十部番，全部同时打信息接口会被
+/// AniList 限流。最多 6 个在飞，其余排队。
+int _infoGateRunning = 0;
+final List<void Function()> _infoGateQueue = <void Function()>[];
+
+Future<T> _gatedInfo<T>(Future<T> Function() task) {
+  void pump() {
+    while (_infoGateRunning < 6 && _infoGateQueue.isNotEmpty) {
+      _infoGateRunning++;
+      _infoGateQueue.removeAt(0)();
+    }
+  }
+
+  final completer = Completer<T>();
+  void run() {
+    task().then(completer.complete, onError: completer.completeError)
+        .whenComplete(() {
+      _infoGateRunning--;
+      pump();
+    });
+  }
+
+  _infoGateQueue.add(run);
+  pump();
+  return completer.future;
+}
+
+/// 搜索结果卡的番剧信息：缓存命中即时返回，否则进闸门查
+/// fetchAnimeInfo（Bangumi→AniList）。查不到也缓存 null，
+/// 会话内不反复重试同一部番。
+final searchInfoProvider =
+    FutureProvider.autoDispose.family<AnimeInfo?, String>((ref, name) async {
+  if (_searchInfoCache.containsKey(name)) return _searchInfoCache[name];
+  final fut = _searchInfoInflight.putIfAbsent(
+    name,
+    () => _gatedInfo(() => fetchAnimeInfo(name)).then((v) {
+      _searchInfoCache[name] = v;
+      _searchInfoInflight.remove(name);
+      return v;
+    }),
+  );
+  return fut;
+});

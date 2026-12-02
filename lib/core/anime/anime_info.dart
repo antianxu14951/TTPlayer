@@ -84,6 +84,7 @@ class AnimeInfo {
 
 const String _bgmSearchApi = 'https://api.bgm.tv/v0/search/subjects';
 const String _aniListApi = 'https://graphql.anilist.co';
+const String _kitsuApi = 'https://kitsu.io/api/edge/anime';
 
 /// Bangumi 通道的下一次重试时间；null 表示可以尝试。
 ///
@@ -110,6 +111,11 @@ Future<AnimeInfo?> fetchAnimeInfo(String keyword, {String altName = ''}) async {
       _bgmRetryAfter = DateTime.now().add(const Duration(minutes: 10));
     }
   }
+  // Kitsu：中文可达的兜底通道 —— AniList 对很多中文名索引为空
+  // （实测「葬送的芙莉莲」0 结果），而 Kitsu 的 titles 带zh_cn 且
+  // filter[text] 能按中文匹配； Bangumi 在被污染的网络下常年关闭。
+  final kitsu = await _fetchKitsu(kw);
+  if (kitsu != null) return kitsu;
   final info = await _fetchAniList(kw);
   if (info != null) return info;
   final alt = altName.trim();
@@ -269,10 +275,138 @@ AnimeInfo? parseAniListSearch(Object? raw, {String fallbackName = ''}) {
   );
 }
 
+/// Kitsu 查询：JSON API，`filter[text]` 对中文标题（titles.zh_cn 与
+/// 同义词）有索引。Bangumi 不可达时这是中文命名的唯一可靠封面来源。
+Future<AnimeInfo?> _fetchKitsu(String kw) async {
+  final dio = httpOnce(
+    headers: {
+      'accept': 'application/vnd.api+json',
+      // 与 AniList 同理：CDN/压缩协商出问题会拿到解不了的字节体。
+      'Accept-Encoding': 'identity',
+    },
+    connectTimeout: const Duration(seconds: 6),
+    receiveTimeout: const Duration(seconds: 8),
+  );
+  try {
+    final resp = await dio.get(
+      _kitsuApi,
+      queryParameters: <String, Object?>{
+        'filter[text]': kw,
+        'page[limit]': 5,
+      },
+    );
+    return parseKitsuSearch(resp.data, fallbackName: kw);
+  } catch (_) {
+    return null;
+  } finally {
+    dio.close(force: true);
+  }
+}
+
+/// 解析 Kitsu JSON:API 响应，挑出最匹配 [fallbackName] 的一条。
+///
+/// 纯函数，可脱网测。`data[].attributes` 里取：
+/// - 海报：posterImage.medium（卡片尺寸够用，省流量）→ original 兜底；
+/// - 评分：averageRating 是百分制字符串（"88.85"）→ /10 折 10 分制；
+/// - 中文名：titles.zh_cn（zh_hk/zh_hant 也可能是繁体，一并列作候选）。
+AnimeInfo? parseKitsuSearch(Object? raw, {String fallbackName = ''}) {
+  Object? decoded = raw;
+  if (raw is String) {
+    final text = raw.trim();
+    if (text.isEmpty) return null;
+    try {
+      decoded = jsonDecode(text);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (decoded is! Map) return null;
+  final data = decoded['data'];
+  if (data is! List || data.isEmpty) return null;
+
+  final kw = fallbackName.trim().toLowerCase();
+  Map? best;
+  var bestScore = -1;
+  for (final item in data) {
+    if (item is! Map) continue;
+    final attrs = item['attributes'];
+    if (attrs is! Map) continue;
+    // 与 Bangumi 通道同样的思路：候选标题里命中关键词多的优先，
+    // 没有任何命中的按顺序兜底（接口本身就是按相关度返回的）。
+    var score = 0;
+    for (final t in _kitsuTitleCandidates(attrs)) {
+      final v = t.toLowerCase();
+      if (v.isEmpty) continue;
+      if (v == kw) score += 3;
+      if (kw.isNotEmpty && v.contains(kw)) score += 2;
+      if (kw.isNotEmpty && kw.contains(v)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = attrs;
+    }
+    best ??= attrs;
+  }
+  if (best == null) return null;
+
+  final titles = best['titles'] is Map ? best['titles'] as Map : const {};
+  final poster = best['posterImage'] is Map
+      ? best['posterImage'] as Map
+      : const {};
+  final cover = best['coverImage'] is Map ? best['coverImage'] as Map : const {};
+  final rating = double.tryParse((best['averageRating'] ?? '').toString());
+
+  return AnimeInfo(
+    name: fallbackName,
+    altName: _kitsuAltName(titles, fallbackName),
+    cover: (poster['medium'] ??
+            poster['original'] ??
+            poster['large'] ??
+            cover['original'] ??
+            '')
+        .toString(),
+    score: rating == null ? 0 : (rating / 10),
+    date: (best['startDate'] ?? '').toString(),
+    summary: _plainText((best['synopsis'] ?? '').toString()),
+    tags: const <String>[],
+  );
+}
+
+/// Kitsu 的标题候选池：titles 全语言 + synonyms。
+List<String> _kitsuTitleCandidates(Map attrs) {
+  final titles = attrs['titles'];
+  final out = <String>[];
+  if (titles is Map) {
+    for (final v in titles.values) {
+      final s = v.toString().trim();
+      if (s.isNotEmpty) out.add(s);
+    }
+  }
+  final syn = attrs['synonyms'];
+  if (syn is List) {
+    for (final s in syn) {
+      // synonyms 可能是字符串或 {text: ...} 对象两种形状。
+      final text = s is Map ? (s['text'] ?? '').toString() : s.toString();
+      final v = text.trim();
+      if (v.isNotEmpty) out.add(v);
+    }
+  }
+  return out;
+}
+
+/// 副标题：优先日文原名（ja_jp），其次罗马音/英文名（en_jp 是日文名的
+/// 罗马音拼写），与 AniList 通道的语义对齐。
+String _kitsuAltName(Map titles, String fallbackName) {
+  for (final key in ['ja_jp', 'en_jp', 'en']) {
+    final v = (titles[key] ?? '').toString().trim();
+    if (v.isNotEmpty && v != fallbackName) return v;
+  }
+  return '';
+}
+
 /// AniList 的 description 偶尔带 HTML 片段（`<br>`、`<i>`），去掉标签并把
 /// 连续空行压成一行，避免详情页里出现一屏空白。
-String _plainText(String raw) {
-  if (raw.isEmpty) return '';
+String _plainText(String raw) {  if (raw.isEmpty) return '';
   var s = raw.replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n');
   s = s.replaceAll(RegExp(r'<[^>]+>'), '');
   s = s.replaceAll(RegExp(r'\n{3,}'), '\n\n');

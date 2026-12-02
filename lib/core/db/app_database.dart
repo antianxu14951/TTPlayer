@@ -77,6 +77,16 @@ class AppDatabase {
   }
 
   static Future<void> _createSchema(Database db) async {
+    // Python 旧版遗留的同名 search_history 表是 kind/keyword/searched_at
+    // 结构，CREATE TABLE IF NOT EXISTS 见表即跳过，新版列根本建不上——
+    // 所有写入都会静默失败。搜索历史是一次性数据：发现旧形状直接删表，
+    // 由下面的建表循环按新结构重建，不做迁移。
+    final histCols =
+        await db.rawQuery('PRAGMA table_info(search_history)');
+    final hasScope = histCols.any((c) => c['name'] == 'scope');
+    if (histCols.isNotEmpty && !hasScope) {
+      await db.execute('DROP TABLE search_history');
+    }
     const tables = <String, String>{
       'settings': '''
         CREATE TABLE IF NOT EXISTS settings (
@@ -213,6 +223,13 @@ class AppDatabase {
             platforms   TEXT NOT NULL DEFAULT '{}',
             updated_at  TEXT NOT NULL DEFAULT ''
         )''',
+      'search_history': '''
+        CREATE TABLE IF NOT EXISTS search_history (
+            scope      TEXT NOT NULL,
+            keyword    TEXT NOT NULL,
+            updated_at REAL NOT NULL DEFAULT 0,
+            PRIMARY KEY (scope, keyword)
+        )''',
     };
     for (final entry in tables.entries) {
       await db.execute(entry.value);
@@ -254,6 +271,62 @@ class AppDatabase {
       'settings',
       {'key': key, 'value': jsonEncode(value)},
       conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  // ---------- 搜索历史 ----------
+
+  /// 按模块（scope：anime / video / music…）取最近的关键词，新的在前。
+  Future<List<String>> searchHistory(String scope, {int limit = 12}) async {
+    final rows = await _db.query(
+      'search_history',
+      columns: ['keyword'],
+      where: 'scope = ?',
+      whereArgs: [scope],
+      orderBy: 'updated_at DESC',
+      limit: limit,
+    );
+    return rows.map((r) => r['keyword'] as String).toList();
+  }
+
+  /// 记录一次搜索：重复关键词刷新时间戳（重新置顶），并裁剪到 [keep] 条。
+  Future<void> addSearchHistory(
+    String scope,
+    String keyword, {
+    int keep = 12,
+  }) async {
+    final kw = keyword.trim();
+    if (kw.isEmpty) return;
+    await _db.insert(
+      'search_history',
+      {
+        'scope': scope,
+        'keyword': kw,
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    await _db.execute(
+      'DELETE FROM search_history WHERE scope = ? AND keyword NOT IN '
+      '(SELECT keyword FROM search_history WHERE scope = ? '
+      'ORDER BY updated_at DESC LIMIT ?)',
+      [scope, scope, keep],
+    );
+  }
+
+  Future<void> removeSearchHistory(String scope, String keyword) async {
+    await _db.delete(
+      'search_history',
+      where: 'scope = ? AND keyword = ?',
+      whereArgs: [scope, keyword],
+    );
+  }
+
+  Future<void> clearSearchHistory(String scope) async {
+    await _db.delete(
+      'search_history',
+      where: 'scope = ?',
+      whereArgs: [scope],
     );
   }
 

@@ -1,5 +1,7 @@
 /// 音乐界面：左侧歌单栏 + 曲目表 + 底部播放条 + 队列面板。
 library;
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,6 +9,7 @@ import '../../core/models/track.dart';
 import '../../core/music/library.dart';
 import '../../core/music/player_controller.dart';
 import '../../core/theme/app_theme.dart';
+import '../common/search_history_bar.dart';
 import '../common/widgets.dart';
 import 'queue_panel.dart';
 import 'recommend_section.dart';
@@ -129,14 +132,17 @@ class _SearchBar extends ConsumerStatefulWidget {
 
 class _SearchBarState extends ConsumerState<_SearchBar> {
   final _controller = TextEditingController();
+  final _focus = FocusNode();
 
   @override
   void dispose() {
+    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
 
   void _submit(String v) {
+    _focus.unfocus();
     if (v.trim().isNotEmpty) {
       ref.read(musicSearchProvider.notifier).search(v);
     }
@@ -159,15 +165,28 @@ class _SearchBarState extends ConsumerState<_SearchBar> {
         if (next.isNotEmpty && _controller.text != next) {
           _controller.text = next;
         }
+        // 每次关键词落定都记入历史（手动回车与推荐歌单点歌都走这里）。
+        if (next.isNotEmpty) {
+          unawaited(SearchHistoryStore.of('music').add(next));
+        }
       },
     );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-      child: TextField(
-        controller: _controller,
-        textInputAction: TextInputAction.search,
-        onSubmitted: _submit,
-        onChanged: (_) => setState(() {}),
+      child: SearchHistoryDropdown(
+        scope: 'music',
+        focusNode: _focus,
+        // 点击历史词条：回填 + 立即搜索（面板随失焦自动收起）。
+        onSearch: (kw) {
+          _controller.text = kw;
+          _submit(kw);
+        },
+        child: TextField(
+          controller: _controller,
+          focusNode: _focus,
+          textInputAction: TextInputAction.search,
+          onSubmitted: _submit,
+          onChanged: (_) => setState(() {}),
         style: const TextStyle(fontSize: 13.5),
         decoration: InputDecoration(
           isDense: true,
@@ -207,6 +226,7 @@ class _SearchBarState extends ConsumerState<_SearchBar> {
             borderSide: BorderSide(color: c.accent, width: 1.2),
           ),
         ),
+      ),
       ),
     );
   }

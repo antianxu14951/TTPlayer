@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:tt_player/core/anime/rule_bundle.dart';
 import 'package:tt_player/core/anime/rule_config.dart';
@@ -656,6 +657,88 @@ void main() {
       );
       expect(sources.length, 1);
       expect(sources.single.url, contains('real.m3u8'));
+    });
+  });
+
+  group('搜索历史', () {
+    test('记录 → 去重置顶 → 裁剪 → 删除 → 清空，scope 互不干扰', () async {
+      final dir = Directory.systemTemp.createTempSync('tt_search_history_');
+      try {
+        Directory('${dir.path}/media').createSync(recursive: true);
+        await AppDatabase.initialize(
+          dbPath: '${dir.path}/media/musicplayer.db',
+        );
+        final db = AppDatabase.instance;
+        for (final kw in ['柯南', '芙莉莲', '咒术回战']) {
+          await db.addSearchHistory('anime', kw);
+        }
+        // 新的在前。
+        expect(await db.searchHistory('anime'),
+            ['咒术回战', '芙莉莲', '柯南']);
+
+        // 重复关键词刷新时间戳 → 置顶，不产生重复条目。
+        await db.addSearchHistory('anime', '柯南');
+        expect(await db.searchHistory('anime'),
+            ['柯南', '咒术回战', '芙莉莲']);
+
+        // 裁剪：keep=2 只留最近两条。
+        await db.addSearchHistory('anime', '进击的巨人', keep: 2);
+        expect(await db.searchHistory('anime'), ['进击的巨人', '柯南']);
+
+        // scope 隔离：video 写入不影响 anime 列表。
+        await db.addSearchHistory('video', '狂飙');
+        expect(await db.searchHistory('video'), ['狂飙']);
+        expect(await db.searchHistory('anime'), ['进击的巨人', '柯南']);
+
+        // 删除单条 / 清空。
+        await db.removeSearchHistory('anime', '柯南');
+        expect(await db.searchHistory('anime'), ['进击的巨人']);
+        await db.clearSearchHistory('video');
+        expect(await db.searchHistory('video'), isEmpty);
+
+        // 空白关键词与全空白不落库。
+        await db.addSearchHistory('anime', '   ');
+        expect(await db.searchHistory('anime'), ['进击的巨人']);
+      } finally {
+        await AppDatabase.instance.close();
+        dir.deleteSync(recursive: true);
+      }
+    });
+
+    test('Python 旧版遗留表（无 scope 列）在打开时被删旧重建', () async {
+      final dir = Directory.systemTemp.createTempSync('tt_search_hist_mig_');
+      final dbPath = '${dir.path}/media/musicplayer.db';
+      try {
+        Directory('${dir.path}/media').createSync(recursive: true);
+        // 手工造一个 Python 旧版形状的同名表。
+        final raw = await databaseFactory.openDatabase(dbPath);
+        await raw.execute('CREATE TABLE search_history ('
+            'kind TEXT NOT NULL, keyword TEXT NOT NULL, '
+            'searched_at REAL NOT NULL DEFAULT 0, '
+            'PRIMARY KEY (kind, keyword))');
+        await raw.execute(
+            "INSERT INTO search_history VALUES ('agg', '旧版记录', 1)");
+        await raw.close();
+
+        await AppDatabase.initialize(dbPath: dbPath);
+        // 旧形状表已被删掉重建，写入读取全部正常。
+        await AppDatabase.instance.addSearchHistory('anime', '芙莉莲');
+        expect(await AppDatabase.instance.searchHistory('anime'), ['芙莉莲']);
+      } finally {
+        await AppDatabase.instance.close();
+      }
+      // 旧版遗留行不迁移（一次性数据）；新表结构含 scope 列。
+      final check = await databaseFactory.openDatabase(dbPath,
+          options: OpenDatabaseOptions(readOnly: true));
+      try {
+        final cols = await check.rawQuery('PRAGMA table_info(search_history)');
+        expect(cols.map((c) => c['name']).toList(), contains('scope'));
+        final rows = await check.rawQuery('SELECT * FROM search_history');
+        expect(rows.map((r) => r['keyword']).toList(), ['芙莉莲']);
+      } finally {
+        await check.close();
+        dir.deleteSync(recursive: true);
+      }
     });
   });
 }
