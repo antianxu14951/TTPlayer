@@ -6,7 +6,7 @@ publish_to: 'none'
 # 这里的 version 是构建系统的版本源；lib/core/update/version.dart 的
 # kAppVersion 必须与之一致（test/version_test.dart 会断言，发版用
 # `dart run tool/bump.dart` 一次改完，别手改）。
-version: 3.0.1+2
+version: 3.1.0+3
 environment:
   sdk: ^3.14.0
 

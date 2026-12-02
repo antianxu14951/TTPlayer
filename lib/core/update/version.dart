@@ -16,7 +16,7 @@
 library;
 
 /// 当前版本（语义化版本，不含 build number）。
-const String kAppVersion = '3.0.1';
+const String kAppVersion = '3.1.0';
 
 /// 代号，随大版本走。
 const String kAppCodename = '三合一';
@@ -78,6 +78,15 @@ class AppRelease {
 /// 插在这行之后，别删这行注释。
 const List<AppRelease> kReleases = <AppRelease>[
   // bump:insert
+  AppRelease(
+    version: '3.1.0',
+    codename: kAppCodename,
+    date: '2026-12-02',
+    notes: [
+      '新增搜索历史（动漫/视频/音乐统一下拉交互）；动漫封面新增 Kitsu 兜底通道；动漫搜索结果改为封面卡片网格',
+    ],
+  ),
+
   AppRelease(
     version: '3.0.1',
     codename: kAppCodename,
